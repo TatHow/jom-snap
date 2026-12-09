@@ -4,12 +4,13 @@ import SwiftUI
 struct GameScreenView: View {
     @ObservedObject var engine: GameEngine
     var isTV: Bool
+    var boost: CGFloat = 1
 
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
             GeometryReader { geo in
-                GameCanvas(engine: engine, size: geo.size)
+                GameCanvas(engine: engine, size: geo.size, boost: boost)
             }
             .clipped()
         }
@@ -21,9 +22,10 @@ struct GameScreenView: View {
 struct GameCanvas: View {
     @ObservedObject var engine: GameEngine
     let size: CGSize
+    var boost: CGFloat = 1
 
     /// UI scale so text and panels fit whatever the screen shape is.
-    private var scale: CGFloat { max(0.3, min(size.width / 1280, size.height / 720)) }
+    private var scale: CGFloat { max(0.3, min(size.width / 1280, size.height / 720)) * boost }
     /// The camera world in the camera image's own shape, scaled to fill the screen (edges may be cropped).
     private var world: CGSize {
         let a = max(0.2, engine.frameAspect)

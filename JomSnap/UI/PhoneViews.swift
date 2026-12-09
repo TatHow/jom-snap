@@ -7,7 +7,7 @@ struct PhoneRootView: View {
 
     var body: some View {
         Group {
-            if engine.tvConnected {
+            if engine.tvConnected && !engine.settings.tabletop {
                 // The TV shows the game. Keep the phone dark (saves battery and heat); tap to show host controls.
                 ZStack {
                     Color.black.ignoresSafeArea()
@@ -34,7 +34,7 @@ struct PhoneRootView: View {
                 .onChange(of: showPanel) { _, shown in shown ? ScreenDimmer.restore() : ScreenDimmer.dim() }
             } else {
                 ZStack(alignment: .topTrailing) {
-                    GameScreenView(engine: engine, isTV: false)
+                    GameScreenView(engine: engine, isTV: false, boost: engine.settings.tabletop ? 1.25 : 1)
                     Button {
                         showPanel = true
                     } label: {
@@ -134,6 +134,14 @@ struct HostPanel: View {
 
             Section("Snapshots") {
                 NavigationLink("Snapshot gallery (\(engine.snapshots.count))") { GalleryView(engine: engine) }
+            }
+
+            Section {
+                Toggle(isOn: Binding(get: { engine.settings.tabletop }, set: { engine.setTabletop($0) })) {
+                    Label("Tabletop mode", systemImage: "iphone.gen3")
+                }
+            } footer: {
+                Text("Stand the phone on a table: the game shows on this (front) screen and uses the back wide camera, with upper-body scoring. Turns AirPlay TV mode off.")
             }
 
             Section("Settings") {

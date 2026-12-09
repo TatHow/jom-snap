@@ -283,7 +283,9 @@ final class GameEngine: ObservableObject {
         if lightLevel < 0.14 {
             hint = "It's too dark. Turn on a light, and face a window rather than standing against one."
         } else if players.isEmpty {
-            hint = "Step into the frame, about 2.5 to 3 m (8 to 10 ft) from the phone."
+            hint = settings.tabletop
+                ? "Tabletop mode: sit or stand about 1 to 1.5 m from the phone so your head, shoulders and arms fit."
+                : "Step into the frame, about 2.5 to 3 m (8 to 10 ft) from the phone."
         } else if extraPeople > 0 && players.count >= 4 {
             hint = "Too many people! Only 4 can play. Extra players, please step out."
         } else if !settings.upperBodyOnly && players.contains(where: { $0.pose != nil && !($0.pose?.hasFeet ?? false) }) {
@@ -704,6 +706,20 @@ final class GameEngine: ObservableObject {
         guard isPaused else { return }
         isPaused = false
         phaseStart += CACurrentMediaTime() - pausedAt
+    }
+
+    /// Tabletop mode: game on the phone's front screen, back wide camera, mirrored, upper-body scoring.
+    func setTabletop(_ on: Bool) {
+        var s = settings
+        s.tabletop = on
+        if on {
+            s.camera = .back
+            s.mirrorView = true
+            s.upperBodyOnly = true
+        } else {
+            s.upperBodyOnly = false
+        }
+        settings = s
     }
 
     func togglePause() { isPaused ? resume() : pause() }

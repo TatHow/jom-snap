@@ -200,6 +200,8 @@ struct GameSettings: Codable, Equatable {
     var mirrorView = true
     /// -1 = automatic, otherwise a fixed rotation in degrees (0, 90, 180, 270).
     var cameraRotation = -1
+    /// Phone on a table, game on the phone's own (front) screen, back wide camera, upper-body scoring.
+    var tabletop = false
     var announcer = true
     var upperBodyOnly = false
     var tvDelay: Double = 0.4
