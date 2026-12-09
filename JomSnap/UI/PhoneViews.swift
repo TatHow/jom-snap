@@ -137,11 +137,12 @@ struct HostPanel: View {
             }
 
             Section {
-                Toggle(isOn: Binding(get: { engine.settings.tabletop }, set: { engine.setTabletop($0) })) {
-                    Label("Tabletop mode", systemImage: "iphone.gen3")
-                }
+                Label(engine.settings.tabletop ? "Tabletop mode" : "TV mode",
+                      systemImage: engine.settings.tabletop ? "iphone.gen3" : "tv")
             } footer: {
-                Text("Stand the phone on a table: the game shows on this (front) screen and uses the back wide camera, with upper-body scoring. Turns AirPlay TV mode off.")
+                Text(engine.settings.tabletop
+                     ? "No TV connected: the game plays on this screen with the back wide camera, upper body and faces. Turn on AirPlay Screen Mirroring to switch to TV mode."
+                     : "AirPlay is on: the TV shows the game and players use their whole body. Turn AirPlay off to switch to tabletop mode.")
             }
 
             Section("Settings") {

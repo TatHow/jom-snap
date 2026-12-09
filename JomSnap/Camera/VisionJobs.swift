@@ -102,6 +102,64 @@ enum VisionJobs {
         return finds
     }
 
+    /// One player's face at the snapshot: how open the mouth and each eye are, and the head angles.
+    struct FaceReading {
+        let center: CGPoint      // normalized, top-left origin
+        let mouthOpen: CGFloat   // inner-lip gap / face height
+        let eyeA: CGFloat        // eye opening (height / width) for each eye
+        let eyeB: CGFloat
+        let roll: CGFloat        // radians, head tilt
+        let yaw: CGFloat         // radians, looking sideways
+    }
+
+    /// Reads face landmarks for each player, matched by head position.
+    static func readFaces(image: CGImage, poses: [Int: Pose]) -> [Int: FaceReading] {
+        let request = VNDetectFaceLandmarksRequest()
+        let handler = VNImageRequestHandler(cgImage: image, orientation: .up, options: [:])
+        do { try handler.perform([request]) } catch { return [:] }
+        guard let faces = request.results, !faces.isEmpty else { return [:] }
+
+        func span(_ region: VNFaceLandmarkRegion2D?) -> CGSize? {
+            guard let pts = region?.normalizedPoints, pts.count >= 3 else { return nil }
+            let xs = pts.map { CGFloat($0.x) }, ys = pts.map { CGFloat($0.y) }
+            return CGSize(width: (xs.max() ?? 0) - (xs.min() ?? 0), height: (ys.max() ?? 0) - (ys.min() ?? 0))
+        }
+        func openness(_ region: VNFaceLandmarkRegion2D?) -> CGFloat {
+            guard let s = span(region), s.width > 0.001 else { return 0.3 }
+            return s.height / s.width
+        }
+
+        var readings: [(CGPoint, FaceReading)] = []
+        for face in faces {
+            let bb = face.boundingBox
+            let center = CGPoint(x: bb.midX, y: 1 - bb.midY)
+            let lm = face.landmarks
+            let mouth = span(lm?.innerLips)?.height ?? 0
+            readings.append((center, FaceReading(
+                center: center,
+                mouthOpen: mouth,
+                eyeA: openness(lm?.leftEye),
+                eyeB: openness(lm?.rightEye),
+                roll: CGFloat(face.roll?.doubleValue ?? 0),
+                yaw: CGFloat(face.yaw?.doubleValue ?? 0))))
+        }
+
+        var out: [Int: FaceReading] = [:]
+        var used = Set<Int>()
+        // With no poses (very close to the camera), hand faces out left to right.
+        if poses.isEmpty { return [:] }
+        for (pid, pose) in poses.sorted(by: { $0.key < $1.key }) {
+            let anchor = pose.head ?? pose[.nose] ?? pose.center
+            let best = readings.enumerated()
+                .filter { !used.contains($0.offset) }
+                .min { hypot($0.element.0.x - anchor.x, $0.element.0.y - anchor.y) < hypot($1.element.0.x - anchor.x, $1.element.0.y - anchor.y) }
+            guard let best, hypot(best.element.0.x - anchor.x, best.element.0.y - anchor.y) < 0.25 else { continue }
+            used.insert(best.offset)
+            out[pid] = best.element.1
+        }
+        return out
+    }
+
     /// Natural colors with light smoothing, for a clean sticker-style portrait.
     static func portrait(_ image: CGImage) -> CGImage? {
         let input = CIImage(cgImage: image)

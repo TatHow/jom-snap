@@ -250,6 +250,7 @@ enum DrawItem {
     case box(CGRect, solid: Bool, alpha: Double, look: BoxLook)
     case goodie(center: CGPoint, radius: CGFloat, solid: Bool, collected: Bool)
     case light(green: Bool)
+    case facePrompt(Int, live: Bool)
 }
 
 // MARK: - Round results and snapshots

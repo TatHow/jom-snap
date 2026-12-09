@@ -44,7 +44,10 @@ final class GameEngine: ObservableObject {
     @Published private(set) var round = 0
     @Published private(set) var totalRounds = 6
     @Published private(set) var readyDeadline: Double?
-    @Published var tvConnected = false
+    /// Like a console dock: AirPlay on = TV mode (full body), AirPlay off = tabletop mode on the phone's screen.
+    @Published var tvConnected = false {
+        didSet { if oldValue != tvConnected { setTabletop(!tvConnected) } }
+    }
     @Published var settings: GameSettings {
         didSet {
             settings.save()
@@ -97,6 +100,7 @@ final class GameEngine: ObservableObject {
         booted = true
         UIApplication.shared.isIdleTimerDisabled = true
         _ = SoundFX.shared
+        if settings.tabletop == tvConnected { setTabletop(!tvConnected) }
         camera.onFrame = { [weak self] image, poses, light in
             DispatchQueue.main.async { self?.ingest(image, poses, light) }
         }
@@ -543,12 +547,16 @@ final class GameEngine: ObservableObject {
         items = mode.items(phase: .frozen, progress: 1)
         snapshot = Snapshot(image: image, items: items, poses: poses, results: [:], title: "")
         let needsOutlines = mode.needsOutlines
+        let needsFaces = mode.needsFaces
+        let mode = self.mode
         judging = true
         judgeQueue.async {
             let outlines = needsOutlines ? VisionJobs.personOutlines(image: image, poses: poses) : [:]
+            let faces = needsFaces ? VisionJobs.readFaces(image: image, poses: poses) : [:]
             DispatchQueue.main.async {
                 guard self.judging else { return }
                 self.judging = false
+                if needsFaces { mode.setFaces(faces) }
                 self.finishJudging(outlines: outlines, poses: poses, image: image)
             }
         }

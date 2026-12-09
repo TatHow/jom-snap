@@ -24,6 +24,11 @@ struct ShapesLayer: View {
                 case let .light(green):
                     TrafficLight(green: green, scale: scale, time: time)
                         .position(x: size.width / 2, y: size.height * 0.32)
+                case let .facePrompt(raw, live):
+                    FacePromptCard(goal: FaceGoal(rawValue: raw) ?? .bigO, scale: scale * (live ? 0.7 : 1.15), time: time)
+                        .position(x: live ? size.width * 0.86 : size.width / 2,
+                                  y: live ? size.height * 0.3 : size.height * 0.45)
+                        .animation(.spring(response: 0.5, dampingFraction: 0.7), value: live)
                 }
             }
         }
@@ -393,5 +398,127 @@ struct TrafficLight: View {
         }
         .frame(width: size, height: size)
         .shadow(color: on ? color : .clear, radius: on ? size * 0.4 : 0)
+    }
+}
+
+/// A cartoon face showing the expression to copy, with its name underneath.
+struct FacePromptCard: View {
+    let goal: FaceGoal
+    let scale: CGFloat
+    let time: Double
+
+    var body: some View {
+        let d = 220 * scale
+        VStack(spacing: 12 * scale) {
+            PromptFace(goal: goal, time: time)
+                .frame(width: d, height: d)
+            Text(goal.title)
+                .font(Theme.font(34 * scale, .black))
+                .foregroundStyle(.white)
+                .outlined(Theme.navy.opacity(0.5), width: 2 * scale)
+                .lineLimit(1)
+                .fixedSize()
+        }
+        .padding(22 * scale)
+        .background(RoundedRectangle(cornerRadius: 40 * scale)
+            .fill(LinearGradient(colors: ModeKind.funnyFaces.colors, startPoint: .top, endPoint: .bottom)))
+        .overlay(RoundedRectangle(cornerRadius: 40 * scale).stroke(Color.white, lineWidth: 7 * scale))
+        .shadow(color: Theme.navy.opacity(0.45), radius: 0, x: 0, y: 8 * scale)
+        .rotationEffect(.degrees(sin(time * 3) * 2))
+    }
+}
+
+struct PromptFace: View {
+    let goal: FaceGoal
+    let time: Double
+
+    var body: some View {
+        GeometryReader { g in
+            let m = min(g.size.width, g.size.height)
+            let ink = Theme.navy
+            let wink = goal == .wink || goal == .cheeky
+            let closed = goal == .sleepy
+            let look: CGFloat = goal == .peek ? CGFloat(sin(time * 2.5) >= 0 ? 1 : -1) * m * 0.05 : 0
+            ZStack {
+                Circle().fill(Color(red: 1.0, green: 0.84, blue: 0.25))
+                Circle().stroke(ink, lineWidth: m * 0.035)
+                // Cheeks
+                HStack(spacing: m * 0.42) {
+                    Ellipse().fill(Color.pink.opacity(0.45)).frame(width: m * 0.14, height: m * 0.1)
+                    Ellipse().fill(Color.pink.opacity(0.45)).frame(width: m * 0.14, height: m * 0.1)
+                }
+                .offset(y: m * 0.1)
+                // Eyes
+                HStack(spacing: m * 0.2) {
+                    eye(m: m, closed: closed || wink, look: look, ink: ink)
+                    eye(m: m, closed: closed, look: look, ink: ink)
+                }
+                .offset(y: -m * 0.1)
+                // Mouth
+                mouth(m: m, ink: ink)
+                    .offset(y: m * 0.22)
+                if closed {
+                    Text("z z")
+                        .font(.system(size: m * 0.16, weight: .black, design: .rounded))
+                        .foregroundStyle(.white)
+                        .outlined(ink, width: 2)
+                        .offset(x: m * 0.42, y: -m * 0.42 - CGFloat(sin(time * 2)) * m * 0.03)
+                }
+                if goal == .peek {
+                    Image(systemName: "arrow.left.and.right")
+                        .font(.system(size: m * 0.16, weight: .black))
+                        .foregroundStyle(.white)
+                        .offset(y: -m * 0.56)
+                }
+            }
+            .frame(width: m, height: m)
+            .rotationEffect(.degrees(goal == .tilt ? 22 * sin(time * 2.2).polarity : 0))
+            .animation(.spring(response: 0.35, dampingFraction: 0.6), value: goal == .tilt ? sin(time * 2.2).polarity : 0)
+        }
+    }
+
+    @ViewBuilder
+    private func eye(m: CGFloat, closed: Bool, look: CGFloat, ink: Color) -> some View {
+        if closed {
+            ClosedEye()
+                .stroke(ink, style: StrokeStyle(lineWidth: m * 0.04, lineCap: .round))
+                .frame(width: m * 0.16, height: m * 0.07)
+        } else {
+            ZStack {
+                Ellipse().fill(Color.white).frame(width: m * 0.17, height: m * 0.21)
+                Ellipse().stroke(ink, lineWidth: m * 0.025).frame(width: m * 0.17, height: m * 0.21)
+                Circle().fill(ink).frame(width: m * 0.09, height: m * 0.09).offset(x: look)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func mouth(m: CGFloat, ink: Color) -> some View {
+        switch goal {
+        case .bigO, .cheeky:
+            Ellipse().fill(Color(red: 0.55, green: 0.1, blue: 0.2))
+                .overlay(Ellipse().stroke(ink, lineWidth: m * 0.03))
+                .frame(width: m * 0.2, height: m * 0.26)
+        case .sleepy:
+            Capsule().fill(ink).frame(width: m * 0.12, height: m * 0.03)
+        default:
+            Smile()
+                .stroke(ink, style: StrokeStyle(lineWidth: m * 0.04, lineCap: .round))
+                .frame(width: m * 0.32, height: m * 0.12)
+        }
+    }
+}
+
+private extension Double {
+    var polarity: Double { self >= 0 ? 1 : -1 }
+}
+
+/// A downward arc for a shut eye.
+struct ClosedEye: Shape {
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: r.minX, y: r.minY))
+        p.addQuadCurve(to: CGPoint(x: r.maxX, y: r.minY), control: CGPoint(x: r.midX, y: r.maxY * 2))
+        return p
     }
 }

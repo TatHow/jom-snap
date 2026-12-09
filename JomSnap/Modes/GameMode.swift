@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum ModeKind: String, CaseIterable, Identifiable {
-    case boxDodge, statueTag
+    case boxDodge, statueTag, funnyFaces
 
     var id: String { rawValue }
 
@@ -9,6 +9,7 @@ enum ModeKind: String, CaseIterable, Identifiable {
         switch self {
         case .boxDodge: return "Dodge & Grab"
         case .statueTag: return "Statue Tag"
+        case .funnyFaces: return "Funny Faces"
         }
     }
 
@@ -16,6 +17,7 @@ enum ModeKind: String, CaseIterable, Identifiable {
         switch self {
         case .boxDodge: return "Dodge the box buddies, grab the stars!"
         case .statueTag: return "Dance on green. FREEZE on red!"
+        case .funnyFaces: return "Copy the silly face before the snap!"
         }
     }
 
@@ -23,6 +25,7 @@ enum ModeKind: String, CaseIterable, Identifiable {
         switch self {
         case .boxDodge: return "Bonk −1 to −3 · Star +3 · Clean round +5"
         case .statueTag: return "Freeze +3 · Dance on green +1"
+        case .funnyFaces: return "Match +5 · Nice try +1"
         }
     }
 
@@ -30,6 +33,7 @@ enum ModeKind: String, CaseIterable, Identifiable {
         switch self {
         case .boxDodge: return "star.fill"
         case .statueTag: return "light.beacon.max.fill"
+        case .funnyFaces: return "face.smiling.inverse"
         }
     }
 
@@ -37,6 +41,7 @@ enum ModeKind: String, CaseIterable, Identifiable {
         switch self {
         case .boxDodge: return [Color(red: 1.0, green: 0.36, blue: 0.48), Color(red: 1.0, green: 0.6, blue: 0.15)]
         case .statueTag: return [Color(red: 0.1, green: 0.85, blue: 0.75), Color(red: 0.2, green: 0.45, blue: 1.0)]
+        case .funnyFaces: return [Color(red: 1.0, green: 0.78, blue: 0.1), Color(red: 0.75, green: 0.3, blue: 1.0)]
         }
     }
 
@@ -44,6 +49,7 @@ enum ModeKind: String, CaseIterable, Identifiable {
         switch self {
         case .boxDodge: return BoxDodgeMode()
         case .statueTag: return StatueTagMode()
+        case .funnyFaces: return FunnyFacesMode()
         }
     }
 }
@@ -107,6 +113,8 @@ protocol GameMode: AnyObject {
     var telegraphDuration: Double { get }
     var liveDuration: Double { get }
     var needsOutlines: Bool { get }
+    var needsFaces: Bool { get }
+    func setFaces(_ faces: [Int: VisionJobs.FaceReading])
     func startRound(_ ctx: RoundContext)
     func tick(phase: RoundPhase, elapsed: Double, players: [Player])
     func items(phase: RoundPhase, progress: Double) -> [DrawItem]
@@ -116,6 +124,8 @@ protocol GameMode: AnyObject {
 
 extension GameMode {
     var needsOutlines: Bool { false }
+    var needsFaces: Bool { false }
+    func setFaces(_ faces: [Int: VisionJobs.FaceReading]) {}
     func tick(phase: RoundPhase, elapsed: Double, players: [Player]) {}
 }
 
@@ -194,6 +204,7 @@ final class BoxDodgeMode: GameMode {
     private var collected = Set<Int>()
     private var xRange: ClosedRange<CGFloat> = 0.03...0.97
     private var yRange: ClosedRange<CGFloat> = 0.1...0.95
+    private var tabletop = false
 
     func startRound(_ ctx: RoundContext) {
         stage = ctx.stage
@@ -202,15 +213,26 @@ final class BoxDodgeMode: GameMode {
         telegraphDuration = max(2.0, 2.8 - Double(r) * 0.08) + ctx.settings.tvDelay
         liveDuration = max(3.2, 4.2 - Double(r) * 0.1)
         let headY = ctx.avgHeadY, footY = ctx.avgFootY, h = ctx.avgHeight
-        let top = clamp(headY - h * 0.1, 0.04, 0.6)
-        let bottom = clamp(ctx.settings.upperBodyOnly ? headY + h * 0.55 : footY + 0.02, top + 0.25, 0.98)
+        // Tabletop: players sit close, so only heads and shoulders show. Bigger, slower buddies
+        // stay around head height, and stars float within a head-dodge's reach.
+        let table = ctx.settings.tabletop
+        tabletop = table
+        let top: CGFloat, bottom: CGFloat
+        if table {
+            top = clamp(headY - 0.3, 0.03, 0.4)
+            bottom = clamp(headY + 0.38, top + 0.4, 0.98)
+        } else {
+            top = clamp(headY - h * 0.1, 0.04, 0.6)
+            bottom = clamp(ctx.settings.upperBodyOnly ? headY + h * 0.55 : footY + 0.02, top + 0.25, 0.98)
+        }
         xRange = 0.03...0.97
         yRange = top...bottom
-        let speedUp = 1 + CGFloat(r) * 0.04
+        let speedUp = (1 + CGFloat(r) * 0.04) * (table ? 0.8 : 1)
+        let grow: CGFloat = table ? 1.6 : 1
         var placed: [CGRect] = []
         boxes = []
         for i in 0..<stage.boxCount(round: r) {
-            let w = CGFloat.random(in: 0.09...0.13), hh = CGFloat.random(in: 0.13...0.19)
+            let w = CGFloat.random(in: 0.09...0.13) * grow, hh = CGFloat.random(in: 0.13...0.19) * grow
             var rect = CGRect(x: 0.5, y: top, width: w, height: hh)
             for _ in 0..<12 {
                 rect.origin = CGPoint(x: CGFloat.random(in: 0.03...(0.97 - w)), y: CGFloat.random(in: top...max(top, bottom - hh)))
@@ -228,9 +250,9 @@ final class BoxDodgeMode: GameMode {
             let ps = ctx.poses
             for i in 0..<stage.goodies {
                 let anchor = ps.isEmpty ? nil : ps[i % ps.count]
-                let ph = anchor?.height ?? h
-                let cx = anchor?.center.x ?? CGFloat.random(in: 0.2...0.8)
-                let cy = anchor?.center.y ?? (top + bottom) / 2
+                let ph = table ? 0.55 : (anchor?.height ?? h)
+                let cx = (table ? anchor?.head?.x : nil) ?? anchor?.center.x ?? CGFloat.random(in: 0.2...0.8)
+                let cy = table ? clamp((anchor?.head?.y ?? headY) + 0.1, top + 0.1, bottom - 0.1) : (anchor?.center.y ?? (top + bottom) / 2)
                 var c = CGPoint.zero
                 for _ in 0..<10 {
                     let a = CGFloat.random(in: 0...(2 * .pi))
@@ -286,7 +308,7 @@ final class BoxDodgeMode: GameMode {
     func judge(poses: [Int: Pose], outlines: [Int: [CGPoint]], players: [Player], settings: GameSettings) -> [Int: RoundResult] {
         let finals = boxes.map { rect($0, t: endTime) }
         let stars = goodies.map { (center($0, t: endTime), $0.radius) }
-        let parts = BodyPart.scored(upperBodyOnly: settings.upperBodyOnly)
+        let parts = BodyPart.scored(upperBodyOnly: settings.upperBodyOnly || tabletop)
         var out: [Int: RoundResult] = [:]
         for p in players {
             guard let pose = poses[p.id] else {
@@ -376,11 +398,13 @@ final class StatueTagMode: GameMode {
     private var maxMotion: [Int: CGFloat] = [:]
     private let freezeLimit: CGFloat = 0.06
     private let danceNeeded: CGFloat = 0.12
+    private var tabletop = false
 
     func startRound(_ ctx: RoundContext) {
         telegraphDuration = Double.random(in: 3.0...5.0) + ctx.settings.tvDelay
         liveDuration = min(4.0, 2.2 + Double(ctx.round) * 0.3)
         grace = 0.5 + ctx.settings.tvDelay
+        tabletop = ctx.settings.tabletop
         greenStart = [:]
         danced = [:]
         baseline = [:]
@@ -458,8 +482,101 @@ final class StatueTagMode: GameMode {
 
     func banner(phase: RoundPhase) -> String {
         switch phase {
-        case .telegraph: return "GREEN LIGHT! Dance!"
+        case .telegraph: return tabletop ? "GREEN LIGHT! Wiggle!" : "GREEN LIGHT! Dance!"
         case .live: return "FREEZE!"
+        case .frozen: return "SNAP!"
+        }
+    }
+}
+
+// MARK: - Funny Faces
+
+/// A face to copy. Checked from face landmarks at the snapshot, so it works best close up (tabletop).
+enum FaceGoal: Int, CaseIterable {
+    case bigO, sleepy, wink, tilt, peek, cheeky
+
+    var title: String {
+        switch self {
+        case .bigO: return "Big O mouth!"
+        case .sleepy: return "Sleepy eyes!"
+        case .wink: return "Wink!"
+        case .tilt: return "Tilt your head!"
+        case .peek: return "Look to the side!"
+        case .cheeky: return "Wink + big O!"
+        }
+    }
+
+    func matches(_ f: VisionJobs.FaceReading) -> Bool {
+        let mouthOpen = f.mouthOpen > 0.09
+        let closedA = f.eyeA < 0.17, closedB = f.eyeB < 0.17
+        let openA = f.eyeA > 0.22, openB = f.eyeB > 0.22
+        let wink = (closedA && openB) || (closedB && openA)
+        switch self {
+        case .bigO: return mouthOpen
+        case .sleepy: return closedA && closedB
+        case .wink: return wink
+        case .tilt: return abs(f.roll) > 0.26
+        case .peek: return abs(f.yaw) > 0.3
+        case .cheeky: return wink && mouthOpen
+        }
+    }
+}
+
+final class FunnyFacesMode: GameMode {
+    let kind = ModeKind.funnyFaces
+    private(set) var telegraphDuration = 3.0
+    private(set) var liveDuration = 2.0
+    private var goal: FaceGoal = .bigO
+    private var lastGoal: FaceGoal?
+    private var faces: [Int: VisionJobs.FaceReading] = [:]
+
+    var needsFaces: Bool { true }
+
+    func startRound(_ ctx: RoundContext) {
+        // Easy faces first; the combo face only from round 4.
+        let pool = FaceGoal.allCases.filter { $0 != lastGoal && ($0 != .cheeky || ctx.round >= 3) }
+        goal = pool.randomElement() ?? .bigO
+        lastGoal = goal
+        telegraphDuration = 2.6 + ctx.settings.tvDelay
+        liveDuration = max(1.4, 2.2 - Double(ctx.round) * 0.1)
+        faces = [:]
+    }
+
+    func setFaces(_ faces: [Int: VisionJobs.FaceReading]) { self.faces = faces }
+
+    func items(phase: RoundPhase, progress: Double) -> [DrawItem] {
+        [.facePrompt(goal.rawValue, live: phase != .telegraph)]
+    }
+
+    func judge(poses: [Int: Pose], outlines: [Int: [CGPoint]], players: [Player], settings: GameSettings) -> [Int: RoundResult] {
+        var out: [Int: RoundResult] = [:]
+        for p in players {
+            var r = RoundResult()
+            guard let f = faces[p.id] else {
+                r.note = poses[p.id] == nil ? "Not seen" : "Face hidden!"
+                out[p.id] = r
+                continue
+            }
+            if goal.matches(f) {
+                r.delta = 5
+                r.clean = true
+                r.streakEligible = true
+                r.goodPoints = [f.center]
+                r.note = ["Nailed it!", "So silly!", "Perfect copy!"].randomElement()!
+            } else {
+                r.delta = 1
+                r.streakEligible = true
+                r.note = "Nice try!"
+            }
+            out[p.id] = r
+        }
+        return out
+    }
+
+    func banner(phase: RoundPhase) -> String {
+        switch phase {
+        case .telegraph: return "Get ready..."
+        case .live: return "MAKE THE FACE!"
         case .frozen: return "SNAP!"
         }
     }
