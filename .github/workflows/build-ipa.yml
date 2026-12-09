@@ -59,12 +59,16 @@ jobs:
           path: out/${{ env.IPA_NAME }}
           if-no-files-found: error
 
-      - name: Publish release (tags only)
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Publish GitHub Release
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" "out/${IPA_NAME}" \
-            --title "Jom Snap! ${GITHUB_REF_NAME}" \
-            --notes "Unsigned IPA for sideloading (AltStore, SideStore or Sideloadly re-sign it with your Apple ID)." \
-            || gh release upload "${GITHUB_REF_NAME}" "out/${IPA_NAME}" --clobber
+          TAG="v$(echo "$IPA_NAME" | sed -E 's/JomSnap-v(.*)-unsigned.ipa/\1/')"
+          NOTES="Unsigned IPA for sideloading. Sideloadly, AltStore or SideStore re-sign it with your Apple ID. Built from ${GITHUB_SHA::7}."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "out/${IPA_NAME}" --clobber
+            gh release edit "$TAG" --notes "$NOTES"
+          else
+            gh release create "$TAG" "out/${IPA_NAME}" --target "$GITHUB_SHA" --title "Jom Snap! $TAG" --notes "$NOTES"
+          fi
