@@ -1,0 +1,70 @@
+name: Build IPA
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project JomSnap.xcodeproj \
+            -scheme JomSnap \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build | tee build.log | grep -E "error:|warning: unre|BUILD (SUCCEEDED|FAILED)" || true
+          test -d build/Build/Products/Release-iphoneos/JomSnap.app
+
+      - name: Show compile errors
+        if: failure()
+        run: grep -E "error:" -A3 build.log | head -200 || true
+
+      - name: Package IPA
+        run: |
+          VERSION=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" build/Build/Products/Release-iphoneos/JomSnap.app/Info.plist)
+          mkdir -p out/Payload
+          cp -R build/Build/Products/Release-iphoneos/JomSnap.app out/Payload/
+          (cd out && zip -qry "JomSnap-v${VERSION}-unsigned.ipa" Payload)
+          echo "IPA_NAME=JomSnap-v${VERSION}-unsigned.ipa" >> "$GITHUB_ENV"
+          ls -la out
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.IPA_NAME }}
+          path: out/${{ env.IPA_NAME }}
+          if-no-files-found: error
+
+      - name: Publish release (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" "out/${IPA_NAME}" \
+            --title "Jom Snap! ${GITHUB_REF_NAME}" \
+            --notes "Unsigned IPA for sideloading (AltStore, SideStore or Sideloadly re-sign it with your Apple ID)." \
+            || gh release upload "${GITHUB_REF_NAME}" "out/${IPA_NAME}" --clobber

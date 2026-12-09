@@ -1,0 +1,64 @@
+import UIKit
+import SwiftUI
+
+@main
+final class AppDelegate: UIResponder, UIApplicationDelegate {
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        true
+    }
+
+    func application(_ application: UIApplication, configurationForConnecting connectingSceneSession: UISceneSession,
+                     options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        if connectingSceneSession.role == .windowExternalDisplayNonInteractive {
+            let config = UISceneConfiguration(name: "TV", sessionRole: connectingSceneSession.role)
+            config.delegateClass = ExternalSceneDelegate.self
+            return config
+        }
+        let config = UISceneConfiguration(name: "Phone", sessionRole: connectingSceneSession.role)
+        config.delegateClass = SceneDelegate.self
+        return config
+    }
+
+    func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+        .landscape
+    }
+}
+
+final class FullScreenHostingController<Content: View>: UIHostingController<Content> {
+    override var prefersStatusBarHidden: Bool { true }
+    override var prefersHomeIndicatorAutoHidden: Bool { true }
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .landscape }
+}
+
+/// The phone: the game itself, or host controls while the TV shows the game.
+final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
+    var window: UIWindow?
+
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
+        guard let windowScene = scene as? UIWindowScene else { return }
+        let window = UIWindow(windowScene: windowScene)
+        window.rootViewController = FullScreenHostingController(rootView: PhoneRootView(engine: GameEngine.shared))
+        window.makeKeyAndVisible()
+        self.window = window
+        GameEngine.shared.boot()
+    }
+}
+
+/// The TV over AirPlay Screen Mirroring: a full-screen game view of its own.
+final class ExternalSceneDelegate: UIResponder, UIWindowSceneDelegate {
+    var window: UIWindow?
+
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
+        guard let windowScene = scene as? UIWindowScene else { return }
+        let window = UIWindow(windowScene: windowScene)
+        window.rootViewController = FullScreenHostingController(rootView: GameScreenView(engine: GameEngine.shared, isTV: true))
+        window.isHidden = false
+        self.window = window
+        GameEngine.shared.tvConnected = true
+    }
+
+    func sceneDidDisconnect(_ scene: UIScene) {
+        window = nil
+        GameEngine.shared.tvConnected = false
+    }
+}

@@ -1,0 +1,538 @@
+import SwiftUI
+import AVFoundation
+import Photos
+
+enum Phase: Equatable {
+    case needsCamera, setup, modeIntro, telegraph, live, snapshot, reveal, scoreboard, results
+
+    var inRound: Bool { [Phase.modeIntro, .telegraph, .live, .snapshot, .reveal, .scoreboard].contains(self) }
+}
+
+/// Runs the whole game: onboarding, the five-beat round loop, judging and scoring.
+/// All state lives on the main thread; the camera posts frames to it.
+final class GameEngine: ObservableObject {
+    static let shared = GameEngine()
+
+    // Camera
+    @Published private(set) var liveFrame: CGImage?
+    @Published private(set) var lightLevel: Double = 1
+    @Published private(set) var extraPeople = 0
+
+    // Game state
+    @Published private(set) var phase: Phase = .setup
+    @Published private(set) var phaseStart: Double = CACurrentMediaTime()
+    @Published private(set) var clock: Double = CACurrentMediaTime()
+    @Published private(set) var players: [Player] = []
+    @Published private(set) var items: [DrawItem] = []
+    @Published private(set) var banner = ""
+    @Published private(set) var hint = ""
+    @Published private(set) var snapshot: Snapshot?
+    @Published private(set) var snapshots: [Snapshot] = []
+    @Published private(set) var isPaused = false
+    @Published private(set) var flash: Double = 0
+    @Published private(set) var scoreboardOrder: [Int] = []
+    @Published private(set) var toast: String?
+    @Published private(set) var round = 0
+    @Published private(set) var totalRounds = 6
+    @Published private(set) var readyDeadline: Double?
+    @Published var tvConnected = false
+    @Published var settings: GameSettings {
+        didSet {
+            settings.save()
+            if oldValue.useFrontCamera != settings.useFrontCamera, cameraStarted { camera.start(front: settings.useFrontCamera) }
+        }
+    }
+
+    private(set) var mode: GameMode = BoxDodgeMode()
+    private let camera = CameraManager()
+    private let tracker = Tracker()
+    private let judgeQueue = DispatchQueue(label: "jomsnap.judge", qos: .userInitiated)
+    private let faceQueue = DispatchQueue(label: "jomsnap.faces", qos: .utility)
+    private var timer: Timer?
+    private var booted = false
+    private var cameraStarted = false
+    private var pausedAt: Double = 0
+    private var holds: [String: (since: Double, fired: Bool)] = [:]
+    private var faceBusy = false
+    private var lastFaceScan: Double = 0
+    private var firstReadyAt: Double?
+    private var joinSince: Double?
+    private var lastTickSecond = -1
+    private var judging = false
+
+    private init() {
+        settings = GameSettings.load()
+    }
+
+    var elapsed: Double { clock - phaseStart }
+
+    var phaseDuration: Double {
+        switch phase {
+        case .modeIntro: return 3.0
+        case .telegraph: return mode.telegraphDuration
+        case .live: return mode.liveDuration
+        case .reveal: return 3.5
+        case .scoreboard: return 2.8
+        default: return 0
+        }
+    }
+
+    var progress: Double { phaseDuration > 0 ? min(1, elapsed / phaseDuration) : 0 }
+
+    var activePlayers: [Player] { players.filter { !$0.isAway } }
+
+    // MARK: - Boot
+
+    func boot() {
+        guard !booted else { return }
+        booted = true
+        UIApplication.shared.isIdleTimerDisabled = true
+        _ = SoundFX.shared
+        camera.onFrame = { [weak self] image, poses, light in
+            DispatchQueue.main.async { self?.ingest(image, poses, light) }
+        }
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized:
+            startCamera()
+        case .notDetermined:
+            AVCaptureDevice.requestAccess(for: .video) { ok in
+                DispatchQueue.main.async {
+                    if ok { self.startCamera() } else { self.enter(.needsCamera) }
+                }
+            }
+        default:
+            enter(.needsCamera)
+        }
+        let t = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in self?.tick() }
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+        if phase != .needsCamera { enter(.setup) }
+    }
+
+    private func startCamera() {
+        cameraStarted = true
+        camera.start(front: settings.useFrontCamera)
+    }
+
+    // MARK: - Frames
+
+    private func ingest(_ image: CGImage, _ poses: [Pose], _ light: Double?) {
+        if phase == .snapshot || phase == .reveal {
+            // Keep the frozen frame on screen; still track people.
+        }
+        liveFrame = image
+        if let light { lightLevel = light }
+        let now = CACurrentMediaTime()
+        tracker.update(poses: poses, now: now, allowNew: phase == .setup, maxTracks: 4)
+        extraPeople = tracker.unassigned.count
+    }
+
+    private func syncPlayers(now: Double) {
+        var list = players
+        if phase == .setup {
+            tracker.prune(now: now, maxAge: 1.5)
+            let ids = Set(tracker.tracks.keys)
+            list.removeAll { !ids.contains($0.id) }
+            for id in ids.sorted() where !list.contains(where: { $0.id == id }) {
+                list.append(Player(id: id))
+            }
+            list.sort { $0.id < $1.id }
+        }
+        for i in list.indices {
+            if let tr = tracker.tracks[list[i].id] {
+                let fresh = now - tr.lastSeen < 0.5
+                list[i].pose = fresh ? tr.pose : nil
+                list[i].lastSeen = tr.lastSeen
+                list[i].isAway = now - tr.lastSeen > 10
+            } else {
+                list[i].pose = nil
+            }
+        }
+        players = list
+    }
+
+    // MARK: - Main loop
+
+    private func tick() {
+        let now = CACurrentMediaTime()
+        clock = now
+        syncPlayers(now: now)
+        if flash > 0 { flash = max(0, flash - 0.06) }
+
+        if isPaused {
+            if anyFired(.handsUp, hold: 1.0) { resume() }
+            return
+        }
+        if phase.inRound && anyFired(.handsOnHead, hold: 1.0) {
+            pause()
+            return
+        }
+        if [Phase.reveal, .scoreboard, .modeIntro].contains(phase), let host = activePlayers.first, fired(.tPose, host, hold: 1.0) {
+            skip()
+            return
+        }
+
+        switch phase {
+        case .needsCamera:
+            banner = "Camera access needed"
+        case .setup:
+            updateSetup(now)
+        case .modeIntro:
+            if elapsed >= phaseDuration { startRound() }
+        case .telegraph:
+            items = mode.items(phase: .telegraph, progress: progress)
+            if elapsed >= phaseDuration {
+                enter(.live)
+                banner = mode.banner(phase: .live)
+                SoundFX.shared.say(settings.malaysianVoice ? "Jom!" : "Go!", malay: settings.malaysianVoice)
+            }
+        case .live:
+            mode.tick(phase: .live, elapsed: elapsed, players: activePlayers)
+            items = mode.items(phase: .live, progress: progress)
+            let remaining = Int(ceil(phaseDuration - elapsed))
+            if remaining != lastTickSecond && remaining <= 3 && remaining > 0 {
+                lastTickSecond = remaining
+                SoundFX.shared.tick()
+            }
+            if elapsed >= phaseDuration { takeSnapshot() }
+        case .snapshot:
+            if elapsed > 3 && judging { judging = false; finishJudging(outlines: [:], poses: [:], image: liveFrame) }
+        case .reveal:
+            if elapsed >= phaseDuration { showScoreboard() }
+        case .scoreboard:
+            checkJoiners(now)
+            if elapsed >= phaseDuration { nextRound() }
+        case .results:
+            if anyFired(.handsUp, hold: 1.5) { startMatch() }
+        }
+    }
+
+    private func enter(_ p: Phase) {
+        phase = p
+        phaseStart = CACurrentMediaTime()
+        clock = phaseStart
+        lastTickSecond = -1
+    }
+
+    // MARK: - Gestures
+
+    private func fired(_ g: BodyGesture, _ p: Player, hold: Double) -> Bool {
+        let key = "\(p.id)-\(g)"
+        guard let pose = p.pose, Gestures.isActive(g, pose) else {
+            holds[key] = nil
+            return false
+        }
+        let state = holds[key] ?? (since: clock, fired: false)
+        if !state.fired && clock - state.since >= hold {
+            holds[key] = (since: state.since, fired: true)
+            return true
+        }
+        holds[key] = state
+        return false
+    }
+
+    private func anyFired(_ g: BodyGesture, hold: Double) -> Bool {
+        var result = false
+        for p in activePlayers where fired(g, p, hold: hold) { result = true }
+        return result
+    }
+
+    /// How far (0...1) a player is through holding a gesture, for progress rings.
+    func holdProgress(_ g: BodyGesture, player: Int, hold: Double) -> Double {
+        guard let s = holds["\(player)-\(g)"], !s.fired else { return 0 }
+        return min(1, (clock - s.since) / hold)
+    }
+
+    // MARK: - Onboarding
+
+    private func updateSetup(_ now: Double) {
+        banner = "Jom Snap!"
+        for i in players.indices where !players[i].isReady {
+            if fired(.handsUp, players[i], hold: 1.0) {
+                players[i].isReady = true
+                SoundFX.shared.good()
+            }
+        }
+        if now - lastFaceScan > 0.35 { scanFaces(now) }
+
+        let readyCount = players.filter(\.isReady).count
+        if readyCount > 0 {
+            if firstReadyAt == nil { firstReadyAt = now }
+        } else {
+            firstReadyAt = nil
+        }
+        readyDeadline = firstReadyAt.map { $0 + 10 }
+
+        // Hints, most important first.
+        if lightLevel < 0.14 {
+            hint = "It's too dark. Turn on a light, and face a window rather than standing against one."
+        } else if players.isEmpty {
+            hint = "Step into the frame, about 2.5 to 3 m (8 to 10 ft) from the phone."
+        } else if extraPeople > 0 && players.count >= 4 {
+            hint = "Too many people! Only 4 can play. Extra players, please step out."
+        } else if !settings.upperBodyOnly && players.contains(where: { $0.pose != nil && !($0.pose?.hasFeet ?? false) }) {
+            hint = "Step back until your whole body, feet included, fits on screen."
+        } else {
+            hint = "Raise both hands to lock in!"
+        }
+
+        if !players.isEmpty && readyCount == players.count {
+            lockPlayers()
+        } else if let f = firstReadyAt, now - f > 10 {
+            lockPlayers()
+        }
+    }
+
+    private func scanFaces(_ now: Double) {
+        guard !faceBusy, let image = liveFrame else { return }
+        var poses: [Int: Pose] = [:]
+        for p in players { if let pose = p.pose { poses[p.id] = pose } }
+        guard !poses.isEmpty else { return }
+        lastFaceScan = now
+        faceBusy = true
+        faceQueue.async {
+            let finds = VisionJobs.captureFaces(image: image, poses: poses)
+            DispatchQueue.main.async {
+                self.faceBusy = false
+                for f in finds {
+                    if let i = self.players.firstIndex(where: { $0.id == f.playerID }), f.quality > self.players[i].avatarQuality {
+                        self.players[i].avatar = f.avatar
+                        self.players[i].avatarQuality = f.quality
+                    }
+                }
+            }
+        }
+    }
+
+    /// Locks in the people in frame and starts a match. Also used by the phone's Start button.
+    func lockPlayers() {
+        guard phase == .setup else { return }
+        players.removeAll { $0.pose == nil && CACurrentMediaTime() - $0.lastSeen > 2 }
+        guard !players.isEmpty else { return }
+        tracker.keepOnly(Set(players.map(\.id)))
+        for i in players.indices { players[i].isReady = true }
+        firstReadyAt = nil
+        readyDeadline = nil
+        SoundFX.shared.chime()
+        startMatch()
+    }
+
+    func redoSetup() {
+        tracker.reset()
+        players = []
+        snapshots = []
+        snapshot = nil
+        items = []
+        isPaused = false
+        holds = [:]
+        enter(.setup)
+    }
+
+    // MARK: - Match flow
+
+    func startMatch() {
+        for i in players.indices {
+            players[i].score = 0
+            players[i].lastDelta = 0
+            players[i].cleanStreak = 0
+            players[i].doubleBonusNext = false
+        }
+        snapshots = []
+        snapshot = nil
+        round = 0
+        totalRounds = settings.roundsPerMatch
+        mode = ModeKind.boxDodge.make()
+        items = []
+        banner = mode.kind.title
+        enter(.modeIntro)
+        SoundFX.shared.say(settings.malaysianVoice ? "Jom! Box Dodge!" : "Box Dodge! Get ready!", malay: false)
+    }
+
+    private func startRound() {
+        snapshot = nil
+        let ctx = RoundContext(round: round, roundsInMode: totalRounds, players: activePlayers, settings: settings)
+        mode.startRound(ctx)
+        items = mode.items(phase: .telegraph, progress: 0)
+        banner = mode.banner(phase: .telegraph)
+        enter(.telegraph)
+        SoundFX.shared.riser(duration: mode.telegraphDuration)
+    }
+
+    private func takeSnapshot() {
+        guard let image = liveFrame else { return }
+        enter(.snapshot)
+        banner = mode.banner(phase: .frozen)
+        flash = 1
+        SoundFX.shared.shutter()
+        var poses: [Int: Pose] = [:]
+        for p in activePlayers { if let pose = p.pose { poses[p.id] = pose } }
+        items = mode.items(phase: .frozen, progress: 1)
+        snapshot = Snapshot(image: image, items: items, poses: poses, results: [:], title: "")
+        let needsOutlines = mode.needsOutlines
+        judging = true
+        judgeQueue.async {
+            let outlines = needsOutlines ? VisionJobs.personOutlines(image: image, poses: poses) : [:]
+            DispatchQueue.main.async {
+                guard self.judging else { return }
+                self.judging = false
+                self.finishJudging(outlines: outlines, poses: poses, image: image)
+            }
+        }
+    }
+
+    private func finishJudging(outlines: [Int: [CGPoint]], poses: [Int: Pose], image: CGImage?) {
+        guard let image else { nextRound(); return }
+        var results = mode.judge(poses: poses, outlines: outlines, players: activePlayers, settings: settings)
+        var anyHit = false
+        for i in players.indices {
+            let id = players[i].id
+            guard var r = results[id] else { players[i].lastDelta = 0; continue }
+            var bonus = r.bonus
+            if bonus > 0 && players[i].doubleBonusNext {
+                bonus *= 2
+                r.note += " x2 streak!"
+                players[i].doubleBonusNext = false
+            }
+            if r.streakEligible {
+                if r.clean {
+                    players[i].cleanStreak += 1
+                    if players[i].cleanStreak >= 3 {
+                        players[i].doubleBonusNext = true
+                        players[i].cleanStreak = 0
+                        r.note += " On fire!"
+                    }
+                } else {
+                    players[i].cleanStreak = 0
+                }
+            }
+            r.total = r.delta + bonus
+            if r.total < 0 { anyHit = true }
+            players[i].score = max(0, players[i].score + r.total)
+            players[i].lastDelta = r.total
+            results[id] = r
+        }
+        let snap = Snapshot(image: image, items: items, poses: poses, results: results, title: "\(mode.kind.title) · Round \(round + 1)")
+        snapshot = snap
+        snapshots.append(snap)
+        if snapshots.count > 30 { snapshots.removeFirst() }
+        enter(.reveal)
+        banner = ""
+        if anyHit {
+            SoundFX.shared.hit()
+            if settings.announcer { SoundFX.shared.say(settings.malaysianVoice ? "Alamak!" : "Ouch!", malay: settings.malaysianVoice) }
+        } else {
+            SoundFX.shared.chime()
+            if settings.announcer { SoundFX.shared.say("Clean!") }
+        }
+    }
+
+    private func showScoreboard() {
+        scoreboardOrder = players.sorted { ($0.score - $0.lastDelta) > ($1.score - $1.lastDelta) }.map(\.id)
+        enter(.scoreboard)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            withAnimation(.spring(response: 0.6, dampingFraction: 0.7)) {
+                self.scoreboardOrder = self.players.sorted { $0.score > $1.score }.map(\.id)
+            }
+        }
+    }
+
+    private func nextRound() {
+        round += 1
+        if round >= totalRounds {
+            endMatch()
+        } else {
+            startRound()
+        }
+    }
+
+    func endMatch() {
+        items = []
+        snapshot = nil
+        isPaused = false
+        scoreboardOrder = players.sorted { $0.score > $1.score }.map(\.id)
+        enter(.results)
+        if let w = players.max(by: { $0.score < $1.score }) {
+            SoundFX.shared.chime()
+            if settings.announcer { SoundFX.shared.say("Player \(w.id + 1) wins!") }
+        }
+    }
+
+    /// Someone who stands in frame for 3 seconds between rounds gets a spot.
+    private func checkJoiners(_ now: Double) {
+        guard players.count < 4, let pose = tracker.unassigned.first else {
+            joinSince = nil
+            return
+        }
+        if let s = joinSince {
+            if now - s >= 3, let id = tracker.add(pose: pose, now: now, maxTracks: 4) {
+                var p = Player(id: id)
+                p.isReady = true
+                players.append(p)
+                players.sort { $0.id < $1.id }
+                joinSince = nil
+                showToast("\(p.name) joined!")
+                SoundFX.shared.good()
+            }
+        } else {
+            joinSince = now
+        }
+    }
+
+    // MARK: - Host controls
+
+    func pause() {
+        guard phase.inRound, !isPaused else { return }
+        isPaused = true
+        pausedAt = CACurrentMediaTime()
+    }
+
+    func resume() {
+        guard isPaused else { return }
+        isPaused = false
+        phaseStart += CACurrentMediaTime() - pausedAt
+    }
+
+    func togglePause() { isPaused ? resume() : pause() }
+
+    func skip() {
+        switch phase {
+        case .modeIntro: startRound()
+        case .reveal: showScoreboard()
+        case .scoreboard: nextRound()
+        case .telegraph, .live: takeSnapshot()
+        default: break
+        }
+    }
+
+    func showToast(_ text: String) {
+        toast = text
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { if self.toast == text { self.toast = nil } }
+    }
+
+    // MARK: - Saving snapshots
+
+    @MainActor
+    func save(_ snap: Snapshot, completion: @escaping (Bool) -> Void) {
+        let renderer = ImageRenderer(content: SnapshotCard(snapshot: snap, players: players, settings: settings).frame(width: 1280, height: 720))
+        renderer.scale = 1
+        guard let image = renderer.uiImage else { completion(false); return }
+        PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+            guard status == .authorized || status == .limited else {
+                DispatchQueue.main.async { completion(false) }
+                return
+            }
+            PHPhotoLibrary.shared().performChanges({
+                PHAssetChangeRequest.creationRequestForAsset(from: image)
+            }, completionHandler: { ok, _ in
+                DispatchQueue.main.async { completion(ok) }
+            })
+        }
+    }
+
+    @MainActor
+    func renderImage(_ snap: Snapshot) -> UIImage? {
+        let renderer = ImageRenderer(content: SnapshotCard(snapshot: snap, players: players, settings: settings).frame(width: 1280, height: 720))
+        renderer.scale = 1
+        return renderer.uiImage
+    }
+}
