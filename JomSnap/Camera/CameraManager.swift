@@ -5,9 +5,12 @@ import UIKit
 
 /// Runs the camera at 1280x720 / 30 fps, tracks bodies on every frame and hands
 /// back an upright, mirrored (for the front camera) image with poses in the same coordinates.
-final class CameraManager: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
+final class CameraManager: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCapturePhotoCaptureDelegate {
     let session = AVCaptureSession()
     private let output = AVCaptureVideoDataOutput()
+    private let photoOutput = AVCapturePhotoOutput()
+    private var photoHandler: ((CGImage?) -> Void)?
+    private var mirrorPhotos = false
     private let sessionQueue = DispatchQueue(label: "jomsnap.session")
     private let videoQueue = DispatchQueue(label: "jomsnap.video", qos: .userInteractive)
     private var input: AVCaptureDeviceInput?
@@ -61,11 +64,39 @@ final class CameraManager: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         session.addInput(newInput)
         input = newInput
 
+        // Prefer a 1080p video format that can also take full-resolution stills (for sharp face portraits).
+        func photoArea(_ f: AVCaptureDevice.Format) -> Int32 {
+            f.supportedMaxPhotoDimensions.map { $0.width * $0.height }.max() ?? 0
+        }
+        let candidates = device.formats.filter { f in
+            let d = CMVideoFormatDescriptionGetDimensions(f.formatDescription)
+            return d.width == 1920 && d.height == 1080 && f.videoSupportedFrameRateRanges.contains { $0.maxFrameRate >= 30 }
+        }
+        if let best = candidates.max(by: { photoArea($0) < photoArea($1) }) {
+            do {
+                try device.lockForConfiguration()
+                device.activeFormat = best
+                device.unlockForConfiguration()
+            } catch {}
+        }
+
         if !session.outputs.contains(output) {
             output.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
             output.alwaysDiscardsLateVideoFrames = true
             output.setSampleBufferDelegate(self, queue: videoQueue)
             if session.canAddOutput(output) { session.addOutput(output) }
+        }
+
+        if !session.outputs.contains(photoOutput), session.canAddOutput(photoOutput) {
+            session.addOutput(photoOutput)
+        }
+        if let biggest = device.activeFormat.supportedMaxPhotoDimensions.max(by: { $0.width * $0.height < $1.width * $1.height }) {
+            photoOutput.maxPhotoDimensions = biggest
+        }
+        mirrorPhotos = mirror
+        if let pc = photoOutput.connection(with: .video), pc.isVideoMirroringSupported {
+            pc.automaticallyAdjustsVideoMirroring = false
+            pc.isVideoMirrored = mirror
         }
 
         do {
@@ -96,8 +127,53 @@ final class CameraManager: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
 
     private func applyRotation(_ auto: CGFloat) {
         let angle = fixedRotation ?? auto
+        if let pc = photoOutput.connection(with: .video), pc.isVideoRotationAngleSupported(angle) {
+            pc.videoRotationAngle = angle
+        }
         guard let conn = output.connection(with: .video), conn.isVideoRotationAngleSupported(angle) else { return }
         conn.videoRotationAngle = angle
+    }
+
+    // MARK: Full-resolution stills (for face portraits)
+
+    /// Takes one full-resolution still, upright and mirrored like the video. Calls back on the session queue.
+    func capturePhoto(_ done: @escaping (CGImage?) -> Void) {
+        sessionQueue.async {
+            guard self.photoHandler == nil, self.session.isRunning, self.session.outputs.contains(self.photoOutput) else {
+                done(nil)
+                return
+            }
+            self.photoHandler = done
+            let settings = AVCapturePhotoSettings()
+            settings.maxPhotoDimensions = self.photoOutput.maxPhotoDimensions
+            settings.flashMode = .off
+            settings.photoQualityPrioritization = .balanced
+            self.photoOutput.capturePhoto(with: settings, delegate: self)
+        }
+    }
+
+    func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
+        var image: CGImage?
+        if error == nil, let data = photo.fileDataRepresentation(), let ui = UIImage(data: data) {
+            image = Self.upright(ui, maxSide: 2400)
+        }
+        sessionQueue.async {
+            let handler = self.photoHandler
+            self.photoHandler = nil
+            handler?(image)
+        }
+    }
+
+    /// Applies the photo's orientation (rotation and mirroring) and scales it down to a workable size.
+    private static func upright(_ ui: UIImage, maxSide: CGFloat) -> CGImage? {
+        let s = ui.size
+        let k = min(1, maxSide / max(s.width, s.height))
+        let size = CGSize(width: (s.width * k).rounded(), height: (s.height * k).rounded())
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            ui.draw(in: CGRect(origin: .zero, size: size))
+        }.cgImage
     }
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {

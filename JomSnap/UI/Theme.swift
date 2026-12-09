@@ -123,3 +123,27 @@ struct ConfettiView: View {
         .allowsHitTesting(false)
     }
 }
+
+/// Slowly turning sunburst rays, for menus and celebrations.
+struct SunburstView: View {
+    var body: some View {
+        TimelineView(.animation) { tl in
+            Canvas { ctx, size in
+                let c = CGPoint(x: size.width / 2, y: size.height / 2)
+                let r = hypot(size.width, size.height)
+                let spin = tl.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 120) / 120 * 2 * Double.pi
+                for i in 0..<18 {
+                    let a0 = spin + Double(i) * 2 * Double.pi / 18
+                    let a1 = a0 + Double.pi / 18
+                    var p = Path()
+                    p.move(to: c)
+                    p.addLine(to: CGPoint(x: c.x + r * CGFloat(cos(a0)), y: c.y + r * CGFloat(sin(a0))))
+                    p.addLine(to: CGPoint(x: c.x + r * CGFloat(cos(a1)), y: c.y + r * CGFloat(sin(a1))))
+                    p.closeSubpath()
+                    ctx.fill(p, with: .color(.white.opacity(0.12)))
+                }
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}

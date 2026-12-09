@@ -17,10 +17,13 @@ struct ShapesLayer: View {
                         .opacity(alpha)
                         .frame(width: r.width * size.width, height: r.height * size.height)
                         .position(x: r.midX * size.width, y: r.midY * size.height)
-                case let .target(center, radius, label, symbol, player, solid):
-                    TargetView(label: label, symbol: symbol, color: PlayerPalette.color(player), solid: solid,
-                               radius: radius * size.height, scale: scale, t: time)
+                case let .goodie(center, radius, solid, collected):
+                    StarGoodie(solid: solid, collected: collected, time: time)
+                        .frame(width: radius * size.height * 2, height: radius * size.height * 2)
                         .position(x: center.x * size.width, y: center.y * size.height)
+                case let .light(green):
+                    TrafficLight(green: green, scale: scale, time: time)
+                        .position(x: size.width / 2, y: size.height * 0.32)
                 }
             }
         }
@@ -132,6 +135,28 @@ struct BoxCharacter: View {
                 RoundedRectangle(cornerRadius: m * 0.16).stroke(Color.white, lineWidth: m * 0.05)
             }
             .shadow(color: Color.cyan.opacity(0.6), radius: m * 0.1)
+
+        case .monster:
+            let palette: [Color] = [Color(red: 0.61, green: 0.35, blue: 1), Color(red: 0.24, green: 0.84, blue: 0.55),
+                                    Color(red: 1, green: 0.45, blue: 0.3), Color(red: 0.3, green: 0.6, blue: 1)]
+            let c = palette[v % palette.count]
+            ZStack {
+                // Horns
+                HStack(spacing: w * 0.36) {
+                    Horn().fill(Color(red: 1, green: 0.92, blue: 0.66)).frame(width: w * 0.2, height: h * 0.26)
+                    Horn().fill(Color(red: 1, green: 0.92, blue: 0.66)).frame(width: w * 0.2, height: h * 0.26).scaleEffect(x: -1)
+                }
+                .offset(y: -h * 0.56)
+                RoundedRectangle(cornerRadius: m * 0.28).fill(c)
+                // Fangs
+                HStack(spacing: w * 0.08) {
+                    Triangle().fill(Color.white).frame(width: w * 0.1, height: h * 0.1).rotationEffect(.degrees(180))
+                    Triangle().fill(Color.white).frame(width: w * 0.1, height: h * 0.1).rotationEffect(.degrees(180))
+                }
+                .offset(y: h * 0.3)
+                RoundedRectangle(cornerRadius: m * 0.28).stroke(Color.white, lineWidth: m * 0.05)
+            }
+            .shadow(color: c.opacity(0.7), radius: m * 0.1)
         }
     }
 
@@ -252,5 +277,121 @@ struct DurianSpikes: Shape {
             row += 1
         }
         return p
+    }
+}
+
+struct Horn: Shape {
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: r.minX, y: r.maxY))
+        p.addQuadCurve(to: CGPoint(x: r.minX + r.width * 0.2, y: r.minY), control: CGPoint(x: r.minX - r.width * 0.2, y: r.midY))
+        p.addQuadCurve(to: CGPoint(x: r.maxX, y: r.maxY), control: CGPoint(x: r.midX, y: r.midY))
+        p.closeSubpath()
+        return p
+    }
+}
+
+struct Triangle: Shape {
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: r.midX, y: r.minY))
+        p.addLine(to: CGPoint(x: r.maxX, y: r.maxY))
+        p.addLine(to: CGPoint(x: r.minX, y: r.maxY))
+        p.closeSubpath()
+        return p
+    }
+}
+
+struct StarShape: Shape {
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        let c = CGPoint(x: r.midX, y: r.midY), R = min(r.width, r.height) / 2
+        for i in 0..<10 {
+            let a = -Double.pi / 2 + Double(i) * Double.pi / 5
+            let rr = i % 2 == 0 ? R : R * 0.46
+            let pt = CGPoint(x: c.x + rr * CGFloat(cos(a)), y: c.y + rr * CGFloat(sin(a)))
+            if i == 0 { p.move(to: pt) } else { p.addLine(to: pt) }
+        }
+        p.closeSubpath()
+        return p
+    }
+}
+
+/// A golden star to grab. Dashed while it's a warning; bursts when collected.
+struct StarGoodie: View {
+    let solid: Bool
+    let collected: Bool
+    let time: Double
+
+    var body: some View {
+        GeometryReader { g in
+            let s = min(g.size.width, g.size.height)
+            ZStack {
+                if solid {
+                    Circle().fill(Color(red: 1, green: 0.9, blue: 0.35).opacity(collected ? 0.7 : 0.35))
+                        .scaleEffect(collected ? 1.9 : 1.35)
+                    StarShape()
+                        .fill(LinearGradient(colors: [Color(red: 1, green: 0.94, blue: 0.48), Color(red: 1, green: 0.7, blue: 0)],
+                                             startPoint: .top, endPoint: .bottom))
+                        .overlay(StarShape().stroke(Color.white, style: StrokeStyle(lineWidth: s * 0.07, lineJoin: .round)))
+                        .rotationEffect(.degrees(sin(time * 3) * 8))
+                    Image(systemName: "sparkle")
+                        .font(.system(size: s * 0.35, weight: .black))
+                        .foregroundStyle(.white)
+                        .offset(x: s * 0.45, y: -s * 0.5)
+                        .opacity(0.6 + 0.4 * sin(time * 5))
+                    if collected {
+                        Text("+3").font(Theme.font(s * 0.45, .black)).foregroundStyle(Theme.mint)
+                            .outlined(.white, width: 2).offset(y: -s * 0.9)
+                    }
+                } else {
+                    StarShape().fill(Color.white.opacity(0.2))
+                        .overlay(StarShape().stroke(Color.white, style: StrokeStyle(lineWidth: s * 0.06, lineJoin: .round, dash: [s * 0.12, s * 0.09])))
+                }
+            }
+            .frame(width: s, height: s)
+            .scaleEffect(solid && !collected ? 1 + 0.06 * CGFloat(sin(time * 6)) : 1)
+        }
+    }
+}
+
+/// Statue Tag's traffic light, with a face.
+struct TrafficLight: View {
+    let green: Bool
+    let scale: CGFloat
+    let time: Double
+
+    var body: some View {
+        let lamp = 100 * scale
+        VStack(spacing: 22 * scale) {
+            bulb(on: !green, color: Color(red: 1, green: 0.23, blue: 0.3), size: lamp)
+            bulb(on: green, color: Color(red: 0.2, green: 0.9, blue: 0.45), size: lamp)
+        }
+        .padding(.vertical, 22 * scale).padding(.horizontal, 22 * scale)
+        .background(RoundedRectangle(cornerRadius: 50 * scale).fill(Color(red: 0.17, green: 0.18, blue: 0.36)))
+        .overlay(RoundedRectangle(cornerRadius: 50 * scale).stroke(Color.white, lineWidth: 8 * scale))
+        .shadow(color: Theme.navy.opacity(0.45), radius: 0, x: 0, y: 8 * scale)
+        .rotationEffect(.degrees(green ? sin(time * 8) * 6 : 0))
+    }
+
+    @ViewBuilder private func bulb(on: Bool, color: Color, size: CGFloat) -> some View {
+        ZStack {
+            Circle().fill(on ? color : color.opacity(0.22))
+            if on {
+                HStack(spacing: size * 0.2) {
+                    Capsule().fill(Color.white).frame(width: size * 0.16, height: size * 0.22)
+                    Capsule().fill(Color.white).frame(width: size * 0.16, height: size * 0.22)
+                }
+                .offset(y: -size * 0.08)
+                if green {
+                    Smile().stroke(Theme.navy, style: StrokeStyle(lineWidth: size * 0.06, lineCap: .round))
+                        .frame(width: size * 0.36, height: size * 0.12).offset(y: size * 0.2)
+                } else {
+                    Capsule().fill(Theme.navy).frame(width: size * 0.3, height: size * 0.07).offset(y: size * 0.22)
+                }
+            }
+        }
+        .frame(width: size, height: size)
+        .shadow(color: on ? color : .clear, radius: on ? size * 0.4 : 0)
     }
 }

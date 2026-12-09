@@ -96,10 +96,25 @@ enum VisionJobs {
             var crop = CGRect(x: cx - side / 2, y: cy - side / 2, width: side, height: side)
             crop = crop.intersection(CGRect(x: 0, y: 0, width: W, height: H)).integral
             guard crop.width > 8, crop.height > 8, let cropped = image.cropping(to: crop) else { continue }
-            let avatar = cartoon(cropped) ?? cropped
+            let avatar = portrait(cropped) ?? cropped
             finds.append(FaceFind(playerID: pid, quality: face.faceCaptureQuality ?? 0.1, avatar: avatar))
         }
         return finds
+    }
+
+    /// Natural colors with light smoothing, for a clean sticker-style portrait.
+    static func portrait(_ image: CGImage) -> CGImage? {
+        let input = CIImage(cgImage: image)
+        let smooth = CIFilter.noiseReduction()
+        smooth.inputImage = input
+        smooth.noiseLevel = 0.02
+        smooth.sharpness = 0.5
+        let color = CIFilter.colorControls()
+        color.inputImage = smooth.outputImage ?? input
+        color.saturation = 1.08
+        color.contrast = 1.03
+        guard let out = color.outputImage else { return nil }
+        return ciContext.createCGImage(out, from: input.extent)
     }
 
     /// Posterized colors plus ink lines for a cartoon-style look.

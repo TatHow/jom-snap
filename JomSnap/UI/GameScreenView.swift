@@ -44,6 +44,12 @@ struct GameCanvas: View {
             .position(x: size.width / 2, y: size.height / 2)
             .frame(width: size.width, height: size.height)
             .clipped()
+            if engine.mode.kind == .statueTag && (engine.phase == .telegraph || engine.phase == .live) {
+                let c = engine.phase == .telegraph ? Color(red: 0.2, green: 0.9, blue: 0.45) : Color(red: 1, green: 0.23, blue: 0.3)
+                Rectangle().strokeBorder(c, lineWidth: 18 * scale)
+                    .shadow(color: c, radius: 30 * scale)
+                    .allowsHitTesting(false)
+            }
             hud
             phaseOverlay
             if engine.isPaused { PausedOverlay(scale: scale) }

@@ -3,20 +3,17 @@
 A living-room party game for iPhone. The camera watches up to 4 players, shapes appear on screen,
 and every round ends in a snapshot that scores where each body is.
 
-**Version 1.2** includes:
+**Version 1.5** includes:
 
-- **Onboarding**: step into frame, get a colored ring, a cartoon face avatar is captured automatically,
+- **Onboarding**: step into frame, get a colored ring, a sharp face portrait is taken from a full-resolution still,
   raise both hands to lock in (or the match starts 10 s after the first player is ready).
-  Setup hints for distance, lighting and too many people.
-- **Box Dodge**: telegraph, live, snapshot, reveal and scoreboard beats; 19-point body tracking;
-  head −3, torso −2, arms/legs −1, clean round +5; outline check with person masks;
-  3 clean rounds in a row double the next bonus; difficulty ramps each round.
-- **AirPlay TV screen**: turn on Screen Mirroring and the TV gets its own full-screen game view
-  while the phone shows host controls.
-- **Touch Zones**: bubbles appear around each player; put the named body part (hand, head, foot, knee) inside.
-- **Game menu** driven by gestures: raise a hand to point, hold still for 1.5 s to pick (tap fallback on the phone).
-- Gestures: hands on head (pause), T-pose (skip), both hands up (resume / game menu).
-- Snapshot gallery with Save to Photos and Share, back / ultra wide / front camera.
+- **Dodge & Grab**: moving box buddies (jellies, fruit, presents, robots, monsters) to avoid, and from round 3
+  golden stars to touch with any body part. 10 stages with up to 3 stars each, saved on the phone.
+- **Statue Tag**: dance while the light is green, freeze on red. No knock-outs.
+- **Gesture menus**: raise a hand to point, hold still to pick (tap fallback on the phone).
+- **AirPlay TV screen**: the TV gets its own full-screen game; the phone goes dark (tap for host controls).
+- Snapshot replays, gallery with multi-select delete, Save to Photos and Share.
+- Camera: back / ultra wide / front, mirror toggle, manual rotation for foldables.
 
 ## Building
 

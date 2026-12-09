@@ -100,7 +100,8 @@ struct HostPanel: View {
                         Button {
                             engine.pick(stage: stage)
                         } label: {
-                            Label("Box Dodge: \(stage.title) " + String(repeating: "★", count: stage.stars), systemImage: ModeKind.boxDodge.symbol)
+                            Label("Dodge & Grab \(stage.number): \(stage.title) " + String(repeating: "★", count: engine.stageStars[stage.rawValue] ?? 0),
+                                  systemImage: ModeKind.boxDodge.symbol)
                         }
                     }
                     ForEach(ModeKind.allCases.filter { $0 != .boxDodge }) { kind in
@@ -112,6 +113,9 @@ struct HostPanel: View {
                     }
                 case .results:
                     Button("Play again") { engine.startMatch() }
+                    if engine.mode.kind == .boxDodge, let next = engine.nextStage {
+                        Button("Next stage: \(next.title)") { engine.pick(stage: next) }
+                    }
                     Button("Game menu") { engine.openMenu() }
                     Button("New players") { engine.redoSetup() }
                 case .needsCamera:

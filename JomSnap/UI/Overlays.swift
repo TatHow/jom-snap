@@ -2,43 +2,6 @@ import SwiftUI
 
 // MARK: - Shapes
 
-struct TargetView: View {
-    let label: String
-    let symbol: String
-    let color: Color
-    let solid: Bool
-    let radius: CGFloat
-    let scale: CGFloat
-    let t: Double
-
-    var body: some View {
-        let wobble = solid ? 1 + 0.06 * CGFloat(sin(t * 6)) : 1
-        VStack(spacing: 4 * scale) {
-            ZStack {
-                Circle()
-                    .fill(RadialGradient(colors: [Color.white.opacity(solid ? 0.55 : 0.15), color.opacity(solid ? 0.75 : 0.2)],
-                                         center: .topLeading, startRadius: 0, endRadius: radius * 2))
-                Circle()
-                    .stroke(Color.white, style: StrokeStyle(lineWidth: max(3, radius * 0.09), dash: solid ? [] : [10, 8]))
-                Image(systemName: symbol)
-                    .font(.system(size: radius * 0.8, weight: .bold))
-                    .foregroundStyle(.white)
-                    .shadow(color: Theme.navy.opacity(0.5), radius: 0, x: 0, y: 2)
-            }
-            .frame(width: radius * 2, height: radius * 2)
-            .scaleEffect(wobble)
-            .shadow(color: color.opacity(0.8), radius: solid ? 12 : 0)
-            Text(label)
-                .font(Theme.font(max(12, 20 * scale), .black))
-                .foregroundStyle(Theme.navy)
-                .padding(.horizontal, 10 * scale).padding(.vertical, 3 * scale)
-                .background(Capsule().fill(Color.white).overlay(Capsule().stroke(color, lineWidth: 3 * scale)))
-                .fixedSize()
-        }
-        .opacity(solid ? 1 : 0.85)
-    }
-}
-
 // MARK: - Cards and screens
 
 struct MessageCard: View {
@@ -189,10 +152,11 @@ struct MenuOverlay: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            Theme.sky.opacity(0.55).allowsHitTesting(false)
+            Theme.sky.opacity(0.85).allowsHitTesting(false)
+            SunburstView().allowsHitTesting(false)
             VStack(spacing: 8 * scale) {
-                PillBanner(text: engine.showingStages ? "Box Dodge: pick a stage!" : "Pick a game!", size: 46 * scale)
-                Text(engine.showingStages ? "Point and hold to pick · T-pose to go back" : "Raise a hand to point · hold still to pick")
+                PillBanner(text: engine.showingStages ? "Dodge & Grab: pick a stage!" : "Pick a game!", size: 46 * scale)
+                Text(engine.showingStages ? "Earn up to 3 ★ per stage · T-pose to go back" : "Raise a hand to point · hold still to pick")
                     .font(Theme.font(22 * scale, .heavy)).foregroundStyle(.white).outlined(Theme.navy.opacity(0.5))
             }
             .frame(width: size.width)
@@ -202,7 +166,7 @@ struct MenuOverlay: View {
                 ForEach(Array(BoxStage.allCases.enumerated()), id: \.element) { i, stage in
                     let r = MenuLayout.rect(i, count: BoxStage.allCases.count)
                     let hovered = engine.menuHover == i
-                    StageTile(stage: stage, scale: scale, hovered: hovered, progress: hovered ? engine.menuHoverProgress : 0, time: engine.clock)
+                    StageTile(stage: stage, earned: engine.stageStars[stage.rawValue] ?? 0, scale: scale, hovered: hovered, progress: hovered ? engine.menuHoverProgress : 0, time: engine.clock)
                         .frame(width: r.width * size.width, height: r.height * size.height)
                         .position(x: r.midX * size.width, y: r.midY * size.height)
                         .onTapGesture { engine.pick(stage: stage) }
@@ -245,41 +209,48 @@ struct MenuOverlay: View {
 
 struct StageTile: View {
     let stage: BoxStage
+    let earned: Int
     let scale: CGFloat
     let hovered: Bool
     let progress: Double
     let time: Double
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 34 * scale)
-        VStack(spacing: 10 * scale) {
-            Text("Stage \(stage.rawValue + 1)")
-                .font(Theme.font(20 * scale, .black)).foregroundStyle(Theme.navy)
-                .padding(.horizontal, 14 * scale).padding(.vertical, 4 * scale)
+        let shape = RoundedRectangle(cornerRadius: 30 * scale)
+        VStack(spacing: 6 * scale) {
+            Text("Stage \(stage.number)")
+                .font(Theme.font(16 * scale, .black)).foregroundStyle(Theme.navy)
+                .padding(.horizontal, 12 * scale).padding(.vertical, 2 * scale)
                 .background(Capsule().fill(Color.white))
-            HStack(spacing: 8 * scale) {
+                .padding(.top, 10 * scale)
+            HStack(spacing: 6 * scale) {
                 ForEach(0..<2, id: \.self) { i in
                     BoxCharacter(look: BoxLook(theme: stage.theme, variant: i), solid: true, time: time)
-                        .frame(width: 70 * scale, height: 80 * scale)
-                        .offset(y: CGFloat(sin(time * 3 + Double(i) * 1.7)) * 8 * scale)
+                        .frame(width: 54 * scale, height: 60 * scale)
+                        .offset(y: hovered ? CGFloat(sin(time * 4 + Double(i) * 1.7)) * 6 * scale : 0)
                 }
             }
-            .padding(.top, 26 * scale)
+            .padding(.top, 20 * scale)
+            Spacer(minLength: 0)
             Text(stage.title)
-                .font(Theme.font(32 * scale, .black)).foregroundStyle(.white)
-                .outlined(Theme.navy.opacity(0.45), width: 2 * scale)
-            Text(String(repeating: "★", count: stage.stars) + String(repeating: "☆", count: 4 - stage.stars))
-                .font(Theme.font(26 * scale, .black)).foregroundStyle(Theme.sun)
-                .outlined(Theme.navy.opacity(0.4), width: 1)
-            Text(stage.blurb)
-                .font(Theme.font(17 * scale, .bold)).foregroundStyle(.white.opacity(0.95))
-                .multilineTextAlignment(.center).padding(.horizontal, 12 * scale)
+                .font(Theme.font(20 * scale, .black)).foregroundStyle(.white)
+                .outlined(Theme.navy.opacity(0.5), width: 1.5 * scale)
+                .lineLimit(1).minimumScaleFactor(0.6)
+                .padding(.horizontal, 6 * scale)
+            HStack(spacing: 2 * scale) {
+                ForEach(0..<3, id: \.self) { k in
+                    Image(systemName: "star.fill")
+                        .foregroundStyle(k < earned ? Theme.sun : Color.white.opacity(0.4))
+                }
+            }
+            .font(.system(size: 20 * scale, weight: .black))
+            .padding(.bottom, 12 * scale)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(shape.fill(LinearGradient(colors: stage.colors, startPoint: .top, endPoint: .bottom)))
-        .overlay(shape.stroke(Color.white, lineWidth: 7 * scale))
-        .overlay(shape.trim(from: 0, to: progress).stroke(Theme.sun, style: StrokeStyle(lineWidth: 14 * scale, lineCap: .round)))
-        .shadow(color: Theme.navy.opacity(0.45), radius: 0, x: 0, y: 9 * scale)
+        .overlay(shape.stroke(Color.white, lineWidth: 6 * scale))
+        .overlay(shape.trim(from: 0, to: progress).stroke(Theme.sun, style: StrokeStyle(lineWidth: 12 * scale, lineCap: .round)))
+        .shadow(color: Theme.navy.opacity(0.45), radius: 0, x: 0, y: 8 * scale)
         .scaleEffect(hovered ? 1.06 : 1)
         .rotationEffect(.degrees(hovered ? -1.5 : 0))
     }
@@ -337,8 +308,7 @@ struct ModeIntroCard: View {
             PillBanner(text: kind.title, size: 64 * scale, fill: LinearGradient(colors: kind.colors, startPoint: .leading, endPoint: .trailing))
             if let stage {
                 HStack(spacing: 10 * scale) {
-                    Text(stage.title).font(Theme.font(30 * scale, .black))
-                    Text(String(repeating: "★", count: stage.stars)).font(Theme.font(26 * scale, .black)).foregroundStyle(Theme.sun)
+                    Text("Stage \(stage.number): \(stage.title)").font(Theme.font(30 * scale, .black))
                 }
                 .foregroundStyle(.white)
                 .padding(.horizontal, 20 * scale).padding(.vertical, 6 * scale)
@@ -416,50 +386,82 @@ struct ResultsOverlay: View {
     @ObservedObject var engine: GameEngine
     let scale: CGFloat
 
+    private var ranked: [Player] { engine.scoreboardOrder.compactMap { id in engine.players.first { $0.id == id } } }
+
     var body: some View {
         ZStack {
+            Theme.sky
+            SunburstView()
             ConfettiView()
-            VStack(spacing: 12 * scale) {
-                if let id = engine.scoreboardOrder.first, let w = engine.players.first(where: { $0.id == id }) {
-                    ZStack(alignment: .top) {
-                        AvatarView(player: w, size: 150 * scale)
-                            .padding(.top, 40 * scale)
-                        Text("👑").font(.system(size: 64 * scale)).rotationEffect(.degrees(-12))
-                    }
-                    PillBanner(text: "\(w.name) wins!", size: 60 * scale)
-                }
-                HStack(spacing: 18 * scale) {
-                    ForEach(Array(engine.scoreboardOrder.enumerated()), id: \.element) { rank, id in
-                        if let p = engine.players.first(where: { $0.id == id }) {
-                            VStack(spacing: 4 * scale) {
-                                Text("#\(rank + 1)").font(Theme.font(20 * scale, .black)).foregroundStyle(Theme.navy)
-                                AvatarView(player: p, size: 60 * scale)
-                                Text("\(p.score)").font(Theme.font(28 * scale, .black)).foregroundStyle(p.color)
-                                    .outlined(Theme.navy.opacity(0.4), width: 1)
-                            }
-                            .padding(10 * scale)
-                            .partyCard(p.color, radius: 22 * scale, scale: scale * 0.7)
-                        }
-                    }
-                }
-                if !engine.snapshots.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 12 * scale) {
-                            ForEach(engine.snapshots.suffix(6)) { s in
-                                SnapshotCard(snapshot: s, players: engine.players, settings: engine.settings)
-                                    .frame(width: 200 * scale, height: 112 * scale)
-                                    .clipShape(RoundedRectangle(cornerRadius: 14 * scale))
-                                    .overlay(RoundedRectangle(cornerRadius: 14 * scale).stroke(Color.white, lineWidth: 4 * scale))
-                                    .rotationEffect(.degrees(Double(s.id.hashValue % 5) - 2))
-                            }
-                        }
-                        .padding(8 * scale)
-                    }
-                    .frame(maxWidth: 1400 * scale, maxHeight: 132 * scale)
-                }
-                PillBanner(text: "Raise both hands for the game menu", size: 26 * scale, fill: Theme.sky)
+            // Snapshot polaroids
+            let snaps = Array(engine.snapshots.suffix(4))
+            ForEach(Array(snaps.enumerated()), id: \.element.id) { k, s in
+                SnapshotCard(snapshot: s, players: engine.players, settings: engine.settings)
+                    .frame(width: 200 * scale, height: 112 * scale)
+                    .clipShape(RoundedRectangle(cornerRadius: 8 * scale))
+                    .padding(7 * scale)
+                    .background(RoundedRectangle(cornerRadius: 12 * scale).fill(Color.white))
+                    .shadow(color: Theme.navy.opacity(0.35), radius: 0, x: 0, y: 6 * scale)
+                    .rotationEffect(.degrees([-5.0, 4, 5, -4][k % 4]))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: k < 2 ? .leading : .trailing)
+                    .padding(.horizontal, 40 * scale)
+                    .offset(y: (k % 2 == 0 ? -60 : 110) * scale)
             }
-            .padding(20 * scale)
+            VStack(spacing: 10 * scale) {
+                if let w = ranked.first {
+                    Text("👑").font(.system(size: 64 * scale)).rotationEffect(.degrees(-10))
+                    PillBanner(text: "\(w.name) wins!", size: 58 * scale)
+                }
+                if let stars = engine.lastStars {
+                    HStack(spacing: 6 * scale) {
+                        ForEach(0..<3, id: \.self) { k in
+                            Image(systemName: "star.fill").foregroundStyle(k < stars ? Theme.sun : Color.white.opacity(0.35))
+                        }
+                        Text("Stage \(engine.stage.number) cleared!").foregroundStyle(Theme.sun)
+                    }
+                    .font(Theme.font(30 * scale, .black))
+                    .outlined(Theme.navy, width: 2)
+                }
+                Spacer()
+                // Podium: 2nd, 1st, 3rd, 4th
+                HStack(alignment: .bottom, spacing: 14 * scale) {
+                    ForEach(podiumOrder, id: \.player.id) { slot in
+                        let rank = slot.rank
+                        let p = slot.player
+                        VStack(spacing: 8 * scale) {
+                            AvatarView(player: p, size: (rank == 0 ? 96 : 76) * scale)
+                            VStack(spacing: 0) {
+                                Text("\(p.score)").font(Theme.font(40 * scale, .black))
+                                Text(["1st", "2nd", "3rd", "4th"][rank]).font(Theme.font(20 * scale, .black))
+                            }
+                            .foregroundStyle(.white)
+                            .outlined(Theme.navy.opacity(0.5), width: 1.5)
+                            .padding(.top, 10 * scale)
+                            .frame(width: 160 * scale, height: [200, 150, 110, 80][rank] * scale, alignment: .top)
+                            .background(UnevenRoundedRectangle(topLeadingRadius: 22 * scale, topTrailingRadius: 22 * scale).fill(p.color))
+                            .overlay(UnevenRoundedRectangle(topLeadingRadius: 22 * scale, topTrailingRadius: 22 * scale)
+                                .stroke(Color.white, lineWidth: 6 * scale))
+                        }
+                    }
+                }
+            }
+            .padding(.top, 24 * scale)
+            PillBanner(text: engine.mode.kind == .boxDodge && engine.nextStage != nil ? "Both hands up: next stage" : "Both hands up: game menu",
+                       size: 22 * scale, fill: Theme.sky)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                .padding(.trailing, 40 * scale).padding(.bottom, 160 * scale)
         }
+    }
+
+    private struct Slot { let rank: Int; let player: Player }
+
+    private var podiumOrder: [Slot] {
+        let r = ranked
+        var order: [Slot] = []
+        if r.count > 1 { order.append(Slot(rank: 1, player: r[1])) }
+        if let first = r.first { order.append(Slot(rank: 0, player: first)) }
+        if r.count > 2 { order.append(Slot(rank: 2, player: r[2])) }
+        if r.count > 3 { order.append(Slot(rank: 3, player: r[3])) }
+        return order
     }
 }

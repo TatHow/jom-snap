@@ -1,59 +1,66 @@
 import SwiftUI
 
 enum ModeKind: String, CaseIterable, Identifiable {
-    case boxDodge, touchZones
+    case boxDodge, statueTag
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .boxDodge: return "Box Dodge"
-        case .touchZones: return "Touch Zones"
+        case .boxDodge: return "Dodge & Grab"
+        case .statueTag: return "Statue Tag"
         }
     }
 
     var howTo: String {
         switch self {
-        case .boxDodge: return "Boxes pop up. Wiggle out of them before the camera snaps!"
-        case .touchZones: return "Bubbles appear around you. Put the named body part inside your bubble!"
+        case .boxDodge: return "Dodge the box buddies, grab the stars!"
+        case .statueTag: return "Dance on green. FREEZE on red!"
         }
     }
 
     var scoring: String {
         switch self {
-        case .boxDodge: return "Head −3 · Body −2 · Arms & legs −1 · Clean round +5"
-        case .touchZones: return "+3 for each bubble · +3 bonus for getting them all"
+        case .boxDodge: return "Bonk −1 to −3 · Star +3 · Clean round +5"
+        case .statueTag: return "Freeze +3 · Dance on green +1"
         }
     }
 
     var symbol: String {
         switch self {
-        case .boxDodge: return "shippingbox.fill"
-        case .touchZones: return "hand.point.up.left.fill"
+        case .boxDodge: return "star.fill"
+        case .statueTag: return "light.beacon.max.fill"
         }
     }
 
     var colors: [Color] {
         switch self {
-        case .boxDodge: return [Color(red: 1.0, green: 0.55, blue: 0.1), Color(red: 1.0, green: 0.22, blue: 0.45)]
-        case .touchZones: return [Color(red: 0.1, green: 0.85, blue: 0.75), Color(red: 0.2, green: 0.45, blue: 1.0)]
+        case .boxDodge: return [Color(red: 1.0, green: 0.36, blue: 0.48), Color(red: 1.0, green: 0.6, blue: 0.15)]
+        case .statueTag: return [Color(red: 0.1, green: 0.85, blue: 0.75), Color(red: 0.2, green: 0.45, blue: 1.0)]
         }
     }
 
     func make() -> GameMode {
         switch self {
         case .boxDodge: return BoxDodgeMode()
-        case .touchZones: return TouchZonesMode()
+        case .statueTag: return StatueTagMode()
         }
     }
 }
 
-/// Where the game tiles sit, in normalized screen coordinates. Big targets: each tile is well over a sixth of the screen.
+/// Where menu tiles sit, in normalized screen coordinates. Up to 4 in a row; more go in rows of 5.
 enum MenuLayout {
     static func rect(_ i: Int, count: Int = ModeKind.allCases.count) -> CGRect {
-        let margin: CGFloat = count > 2 ? 0.04 : 0.06, gap: CGFloat = count > 2 ? 0.025 : 0.04
-        let w = (1 - 2 * margin - gap * CGFloat(count - 1)) / CGFloat(count)
-        return CGRect(x: margin + CGFloat(i) * (w + gap), y: 0.28, width: w, height: 0.58)
+        if count <= 4 {
+            let margin: CGFloat = count > 2 ? 0.04 : 0.06, gap: CGFloat = count > 2 ? 0.025 : 0.04
+            let w = (1 - 2 * margin - gap * CGFloat(count - 1)) / CGFloat(count)
+            return CGRect(x: margin + CGFloat(i) * (w + gap), y: 0.28, width: w, height: 0.58)
+        }
+        let cols = 5, margin: CGFloat = 0.04, gap: CGFloat = 0.02
+        let w = (1 - 2 * margin - gap * CGFloat(cols - 1)) / CGFloat(cols)
+        let h: CGFloat = 0.345
+        let row = i / cols, col = i % cols
+        return CGRect(x: margin + CGFloat(col) * (w + gap), y: 0.235 + CGFloat(row) * (h + 0.03), width: w, height: h)
     }
 
     static func tileIndex(at p: CGPoint, count: Int = ModeKind.allCases.count) -> Int? {
@@ -114,12 +121,10 @@ extension GameMode {
 
 func clamp(_ v: CGFloat, _ lo: CGFloat, _ hi: CGFloat) -> CGFloat { min(hi, max(lo, v)) }
 
-// MARK: - Box Dodge
-
-// MARK: - Box Dodge stages
+// MARK: - Stages
 
 enum BoxTheme: String, Codable {
-    case jelly, fruit, gift, robot
+    case jelly, fruit, gift, robot, monster
 }
 
 struct BoxLook {
@@ -128,62 +133,52 @@ struct BoxLook {
 }
 
 enum BoxStage: Int, CaseIterable, Identifiable {
-    case jellyPark, fruitStall, giftFactory, robotLab
+    case jellyPark, bubbleGarden, fruitStall, nightMarket, giftFactory, toyTown, robotLab, spaceStation, monsterIsland, thunderCastle
 
     var id: Int { rawValue }
+    var number: Int { rawValue + 1 }
 
     var title: String {
-        switch self {
-        case .jellyPark: return "Jelly Park"
-        case .fruitStall: return "Fruit Stall"
-        case .giftFactory: return "Gift Factory"
-        case .robotLab: return "Robot Lab"
-        }
+        ["Jelly Park", "Bubble Garden", "Fruit Stall", "Night Market", "Gift Factory",
+         "Toy Town", "Robot Lab", "Space Station", "Monster Island", "Thunder Castle"][rawValue]
     }
 
-    var blurb: String {
-        switch self {
-        case .jellyPark: return "Wobbly jellies slide side to side"
-        case .fruitStall: return "Durians and friends roll faster"
-        case .giftFactory: return "Presents bounce all over!"
-        case .robotLab: return "Speedy bots everywhere!"
-        }
-    }
-
-    var stars: Int { rawValue + 1 }
-    var theme: BoxTheme { [BoxTheme.jelly, .fruit, .gift, .robot][rawValue] }
+    var theme: BoxTheme { [BoxTheme.jelly, .fruit, .gift, .robot, .monster][rawValue / 2] }
 
     var colors: [Color] {
-        switch self {
-        case .jellyPark: return [Color(red: 1.0, green: 0.55, blue: 0.75), Color(red: 0.6, green: 0.45, blue: 1.0)]
-        case .fruitStall: return [Color(red: 0.6, green: 0.85, blue: 0.2), Color(red: 0.95, green: 0.6, blue: 0.1)]
-        case .giftFactory: return [Color(red: 1.0, green: 0.35, blue: 0.35), Color(red: 0.25, green: 0.5, blue: 1.0)]
-        case .robotLab: return [Color(red: 0.3, green: 0.85, blue: 1.0), Color(red: 0.25, green: 0.3, blue: 0.6)]
-        }
+        let c: [(Double, Double, Double, Double, Double, Double)] = [
+            (1.0, 0.55, 0.75, 0.6, 0.45, 1.0), (0.45, 0.9, 1.0, 0.35, 0.65, 1.0),
+            (0.6, 0.85, 0.2, 0.95, 0.6, 0.1), (1.0, 0.55, 0.25, 0.48, 0.24, 0.72),
+            (1.0, 0.35, 0.35, 0.25, 0.5, 1.0), (1.0, 0.76, 0.2, 1.0, 0.36, 0.62),
+            (0.3, 0.85, 1.0, 0.25, 0.31, 0.65), (0.35, 0.25, 0.8, 0.08, 0.06, 0.25),
+            (0.35, 0.85, 0.55, 0.18, 0.55, 0.35), (0.48, 0.36, 1.0, 0.17, 0.12, 0.35),
+        ]
+        let v = c[rawValue]
+        return [Color(red: v.0, green: v.1, blue: v.2), Color(red: v.3, green: v.4, blue: v.5)]
     }
 
-    /// Boxes on screen in a given round (0-based).
+    /// Box buddies on screen in a round (0-based).
     func boxCount(round r: Int) -> Int {
-        switch self {
-        case .jellyPark: return min(1 + r / 3, 2)
-        case .fruitStall: return min(1 + r / 2, 3)
-        case .giftFactory: return min(2 + r / 3, 3)
-        case .robotLab: return min(2 + r / 2, 4)
-        }
+        let base = [1, 1, 1, 2, 2, 2, 2, 2, 2, 3][rawValue]
+        let cap = [2, 2, 3, 3, 3, 3, 4, 4, 4, 5][rawValue]
+        return min(base + r / 2, cap)
     }
+
+    /// Stars to grab from round 3 on.
+    var goodies: Int { [1, 2, 2, 2, 2, 3, 3, 3, 3, 4][rawValue] }
 
     var speed: ClosedRange<CGFloat> {
-        switch self {
-        case .jellyPark: return 0.06...0.09
-        case .fruitStall: return 0.08...0.12
-        case .giftFactory: return 0.08...0.13
-        case .robotLab: return 0.1...0.16
-        }
+        let lo = 0.05 + CGFloat(rawValue) * 0.009
+        return lo...(lo + 0.035)
     }
 
-    /// Whether boxes also move up and down (bouncing diagonally).
-    var diagonal: Bool { self == .giftFactory || self == .robotLab }
+    /// From stage 5, boxes bounce diagonally.
+    var diagonal: Bool { rawValue >= 4 }
+    /// From stage 6, stars drift too.
+    var driftingStars: Bool { rawValue >= 5 }
 }
+
+// MARK: - Dodge & Grab
 
 final class BoxDodgeMode: GameMode {
     let kind = ModeKind.boxDodge
@@ -193,13 +188,16 @@ final class BoxDodgeMode: GameMode {
     private(set) var stage: BoxStage = .jellyPark
 
     private struct MovingBox { var origin: CGRect; var vx: CGFloat; var vy: CGFloat; var look: BoxLook }
+    private struct Goodie { var origin: CGPoint; var radius: CGFloat; var vx: CGFloat; var phase: Double }
     private var boxes: [MovingBox] = []
+    private var goodies: [Goodie] = []
+    private var collected = Set<Int>()
     private var xRange: ClosedRange<CGFloat> = 0.03...0.97
     private var yRange: ClosedRange<CGFloat> = 0.1...0.95
 
     func startRound(_ ctx: RoundContext) {
-        // Kid-friendly: boxes move from the start, but slowly, with a long warning where you can watch them move.
         stage = ctx.stage
+        collected = []
         let r = ctx.round
         telegraphDuration = max(2.0, 2.8 - Double(r) * 0.08) + ctx.settings.tvDelay
         liveDuration = max(3.2, 4.2 - Double(r) * 0.1)
@@ -223,6 +221,27 @@ final class BoxDodgeMode: GameMode {
             let vy = stage.diagonal ? CGFloat.random(in: stage.speed) * 0.6 * (Bool.random() ? 1 : -1) : 0
             boxes.append(MovingBox(origin: rect, vx: v, vy: vy, look: BoxLook(theme: stage.theme, variant: i + Int.random(in: 0..<4))))
         }
+
+        // Stars to grab, from round 3 on, placed where players can reach them.
+        goodies = []
+        if r >= 2 {
+            let ps = ctx.poses
+            for i in 0..<stage.goodies {
+                let anchor = ps.isEmpty ? nil : ps[i % ps.count]
+                let ph = anchor?.height ?? h
+                let cx = anchor?.center.x ?? CGFloat.random(in: 0.2...0.8)
+                let cy = anchor?.center.y ?? (top + bottom) / 2
+                var c = CGPoint.zero
+                for _ in 0..<10 {
+                    let a = CGFloat.random(in: 0...(2 * .pi))
+                    let d = ph * CGFloat.random(in: 0.25...0.42)
+                    c = CGPoint(x: clamp(cx + cos(a) * d, 0.06, 0.94), y: clamp(cy - abs(sin(a)) * d * 1.1, top + 0.03, bottom - 0.05))
+                    if !placed.contains(where: { $0.insetBy(dx: -0.04, dy: -0.04).contains(c) }) { break }
+                }
+                let drift = stage.driftingStars ? CGFloat.random(in: 0.015...0.03) * (Bool.random() ? 1 : -1) : 0
+                goodies.append(Goodie(origin: c, radius: max(0.04, ph * 0.075), vx: drift, phase: Double.random(in: 0...6)))
+            }
+        }
     }
 
     /// Bounces a coordinate back and forth inside lo...hi.
@@ -241,23 +260,32 @@ final class BoxDodgeMode: GameMode {
         return CGRect(x: x, y: y, width: w, height: h)
     }
 
+    private func center(_ g: Goodie, t: Double) -> CGPoint {
+        CGPoint(x: reflect(g.origin.x + g.vx * CGFloat(t), 0.06, 0.94),
+                y: g.origin.y + CGFloat(sin(t * 2.2 + g.phase)) * 0.012)
+    }
+
     private var endTime: Double { telegraphDuration + liveDuration }
 
     func items(phase: RoundPhase, progress: Double) -> [DrawItem] {
+        let t: Double
         switch phase {
-        case .telegraph:
-            let t = progress * telegraphDuration
-            return boxes.map { .box(rect($0, t: t), solid: false, alpha: 0.35 + 0.65 * progress, look: $0.look) }
-        case .live:
-            let t = telegraphDuration + progress * liveDuration
-            return boxes.map { .box(rect($0, t: t), solid: true, alpha: 1, look: $0.look) }
-        case .frozen:
-            return boxes.map { .box(rect($0, t: endTime), solid: true, alpha: 1, look: $0.look) }
+        case .telegraph: t = progress * telegraphDuration
+        case .live: t = telegraphDuration + progress * liveDuration
+        case .frozen: t = endTime
         }
+        let solid = phase != .telegraph
+        let alpha = phase == .telegraph ? 0.35 + 0.65 * progress : 1
+        var out: [DrawItem] = boxes.map { .box(rect($0, t: t), solid: solid, alpha: alpha, look: $0.look) }
+        for (i, g) in goodies.enumerated() {
+            out.append(.goodie(center: center(g, t: t), radius: g.radius, solid: solid, collected: collected.contains(i)))
+        }
+        return out
     }
 
     func judge(poses: [Int: Pose], outlines: [Int: [CGPoint]], players: [Player], settings: GameSettings) -> [Int: RoundResult] {
         let finals = boxes.map { rect($0, t: endTime) }
+        let stars = goodies.map { (center($0, t: endTime), $0.radius) }
         let parts = BodyPart.scored(upperBodyOnly: settings.upperBodyOnly)
         var out: [Int: RoundResult] = [:]
         for p in players {
@@ -271,7 +299,8 @@ final class BoxDodgeMode: GameMode {
                 if pts.contains(where: { pt in finals.contains { $0.contains(pt) } }) { hit.insert(part) }
             }
             // Outline check: a box holding 15%+ of the player's outline catches the nearest body part.
-            if let outline = outlines[p.id], outline.count > 20 {
+            let outline = outlines[p.id] ?? []
+            if outline.count > 20 {
                 for box in finals {
                     let inside = outline.filter { box.contains($0) }.count
                     if Double(inside) / Double(outline.count) >= 0.15 {
@@ -286,20 +315,31 @@ final class BoxDodgeMode: GameMode {
                     }
                 }
             }
+
             var r = RoundResult()
             r.streakEligible = true
-            let visible = parts.filter { part in part.joints.contains { pose[$0] != nil } }
-            for part in visible {
-                let pts = part.joints.compactMap { pose[$0] }
-                if hit.contains(part) { r.hitPoints += pts } else { r.goodPoints += pts }
+            for part in hit { r.hitPoints += part.joints.compactMap { pose[$0] } }
+
+            // Stars: any body part touching counts (joints or the body outline).
+            var grabbed = 0
+            for (i, s) in stars.enumerated() {
+                let reach = s.1 * 1.3
+                let touchJoint = pose.points.values.first { hypot($0.x - s.0.x, $0.y - s.0.y) <= reach }
+                let touchOutline = outline.contains { hypot($0.x - s.0.x, $0.y - s.0.y) <= s.1 }
+                if touchJoint != nil || touchOutline {
+                    grabbed += 1
+                    collected.insert(i)
+                    r.goodPoints.append(touchJoint ?? s.0)
+                }
             }
+
+            r.delta = grabbed * 3 - hit.reduce(0) { $0 + $1.penalty }
             if hit.isEmpty {
                 r.clean = true
                 r.bonus = 5
-                r.note = "Clean!"
+                r.note = grabbed > 0 ? "Star grabbed! Clean!" : "Clean!"
             } else {
-                r.delta = -hit.reduce(0) { $0 + $1.penalty }
-                r.note = hit.contains(.head) ? "Head shot!" : "Caught!"
+                r.note = grabbed > 0 ? "Star, but bonked!" : (hit.contains(.head) ? "Bonk on the head!" : "Bonked by a buddy!")
             }
             out[p.id] = r
         }
@@ -314,159 +354,102 @@ final class BoxDodgeMode: GameMode {
 
     func banner(phase: RoundPhase) -> String {
         switch phase {
-        case .telegraph: return "Watch them move..."
-        case .live: return "DODGE!"
+        case .telegraph: return goodies.isEmpty ? "Watch them move..." : "Spot the stars..."
+        case .live: return goodies.isEmpty ? "DODGE!" : "DODGE & GRAB!"
         case .frozen: return "SNAP!"
         }
     }
 }
 
-// MARK: - Touch Zones
+// MARK: - Statue Tag
 
-final class TouchZonesMode: GameMode {
-    let kind = ModeKind.touchZones
-    private(set) var telegraphDuration = 2.5
-    private(set) var liveDuration = 4.5
+final class StatueTagMode: GameMode {
+    let kind = ModeKind.statueTag
+    private(set) var telegraphDuration = 3.5
+    private(set) var liveDuration = 2.5
 
-    enum Part: CaseIterable {
-        case leftHand, rightHand, head, leftFoot, rightFoot, leftKnee, rightKnee
-
-        var joint: Joint {
-            switch self {
-            case .leftHand: return .leftWrist
-            case .rightHand: return .rightWrist
-            case .head: return .nose
-            case .leftFoot: return .leftAnkle
-            case .rightFoot: return .rightAnkle
-            case .leftKnee: return .leftKnee
-            case .rightKnee: return .rightKnee
-            }
-        }
-
-        var label: String {
-            switch self {
-            case .leftHand: return "Left hand"
-            case .rightHand: return "Right hand"
-            case .head: return "Head"
-            case .leftFoot: return "Left foot"
-            case .rightFoot: return "Right foot"
-            case .leftKnee: return "Left knee"
-            case .rightKnee: return "Right knee"
-            }
-        }
-
-        var symbol: String {
-            switch self {
-            case .leftHand, .rightHand: return "hand.raised.fill"
-            case .head: return "face.smiling.inverse"
-            case .leftFoot, .rightFoot: return "shoeprints.fill"
-            case .leftKnee, .rightKnee: return "figure.step"
-            }
-        }
-
-        var isLeg: Bool { [Part.leftFoot, .rightFoot, .leftKnee, .rightKnee].contains(self) }
-        var isLeft: Bool { [Part.leftHand, .leftFoot, .leftKnee].contains(self) }
-    }
-
-    struct Target {
-        let player: Int
-        let part: Part
-        let center: CGPoint
-        let radius: CGFloat
-    }
-
-    private var targets: [Target] = []
+    private var grace = 0.6
+    private var greenStart: [Int: Pose] = [:]
+    private var danced: [Int: CGFloat] = [:]
+    private var baseline: [Int: Pose] = [:]
+    private var moved: [Int: [CGPoint]] = [:]
+    private var maxMotion: [Int: CGFloat] = [:]
+    private let freezeLimit: CGFloat = 0.06
+    private let danceNeeded: CGFloat = 0.12
 
     func startRound(_ ctx: RoundContext) {
-        // Kid-friendly: one bubble each at first, two from round 3, three from round 6. Big bubbles, long warnings.
-        let r = ctx.round
-        telegraphDuration = max(1.8, 2.8 - Double(r) * 0.1) + ctx.settings.tvDelay
-        liveDuration = max(3.5, 5.0 - Double(r) * 0.15)
-        let perPlayer = r >= 5 ? 3 : (r >= 2 ? 2 : 1)
-        targets = []
-        for p in ctx.players {
-            guard let pose = p.pose else { continue }
-            var options = Part.allCases.shuffled()
-            if ctx.settings.upperBodyOnly || r < 2 { options.removeAll { $0.isLeg } }
-            var chosen: [Part] = []
-            for part in options where chosen.count < perPlayer {
-                // Can't lift both legs at once.
-                if part.isLeg && chosen.contains(where: { $0.isLeg }) { continue }
-                if let c = place(part, pose: pose, existing: targets.filter { $0.player == p.id }.map(\.center)) {
-                    chosen.append(part)
-                    targets.append(Target(player: p.id, part: part, center: c, radius: max(0.04, pose.height * 0.09)))
-                }
-            }
-        }
+        telegraphDuration = Double.random(in: 3.0...5.0) + ctx.settings.tvDelay
+        liveDuration = min(4.0, 2.2 + Double(ctx.round) * 0.3)
+        grace = 0.5 + ctx.settings.tvDelay
+        greenStart = [:]
+        danced = [:]
+        baseline = [:]
+        moved = [:]
+        maxMotion = [:]
     }
 
-    /// Places a bubble where that body part can comfortably reach, from the player's current pose.
-    private func place(_ part: Part, pose: Pose, existing: [CGPoint]) -> CGPoint? {
-        let h = pose.height
-        func outward(_ left: Bool) -> CGFloat {
-            guard let ls = pose[.leftShoulder], let rs = pose[.rightShoulder] else { return left ? -1 : 1 }
-            let s: CGFloat = ls.x < rs.x ? -1 : 1
-            return left ? s : -s
+    private func motion(_ a: Pose, _ b: Pose) -> (CGFloat, [CGPoint]) {
+        var sum: CGFloat = 0, n: CGFloat = 0
+        var movers: [CGPoint] = []
+        for (j, pt) in a.points {
+            guard let q = b[j] else { continue }
+            let d = hypot(pt.x - q.x, pt.y - q.y) / max(a.height, 0.05)
+            sum += d
+            n += 1
+            if d > freezeLimit * 1.6 { movers.append(pt) }
         }
-        for _ in 0..<8 {
-            var c: CGPoint?
-            switch part {
-            case .leftHand, .rightHand:
-                guard let sh = pose[part.isLeft ? .leftShoulder : .rightShoulder] else { return nil }
-                let a = CGFloat.random(in: -0.2...1.3)
-                let len = h * CGFloat.random(in: 0.26...0.34)
-                c = CGPoint(x: sh.x + outward(part.isLeft) * cos(a) * len, y: sh.y - sin(a) * len)
-            case .head:
-                guard let nose = pose[.nose] else { return nil }
-                c = CGPoint(x: nose.x + h * CGFloat.random(in: -0.12...0.12), y: nose.y + h * CGFloat.random(in: 0...0.08))
-            case .leftFoot, .rightFoot:
-                guard let an = pose[part.isLeft ? .leftAnkle : .rightAnkle] else { return nil }
-                c = CGPoint(x: an.x + outward(part.isLeft) * h * CGFloat.random(in: 0.05...0.15), y: an.y - h * CGFloat.random(in: 0...0.08))
-            case .leftKnee, .rightKnee:
-                guard let kn = pose[part.isLeft ? .leftKnee : .rightKnee] else { return nil }
-                c = CGPoint(x: kn.x + outward(part.isLeft) * h * 0.03, y: kn.y - h * 0.12)
+        return (n >= 4 ? sum / n : 0, movers)
+    }
+
+    func tick(phase: RoundPhase, elapsed: Double, players: [Player]) {
+        for p in players {
+            guard let pose = p.pose else { continue }
+            switch phase {
+            case .telegraph:
+                // Green light: reward dancing (how far joints travel from where they started).
+                if let start = greenStart[p.id] {
+                    danced[p.id] = max(danced[p.id] ?? 0, motion(pose, start).0)
+                } else {
+                    greenStart[p.id] = pose
+                }
+            case .live:
+                guard elapsed >= grace else { continue }
+                guard let base = baseline[p.id] else {
+                    baseline[p.id] = pose
+                    continue
+                }
+                let (m, movers) = motion(pose, base)
+                if m > (maxMotion[p.id] ?? 0) {
+                    maxMotion[p.id] = m
+                    moved[p.id] = movers
+                }
+            case .frozen:
+                break
             }
-            guard let pt = c else { return nil }
-            let clamped = CGPoint(x: clamp(pt.x, 0.06, 0.94), y: clamp(pt.y, 0.1, 0.92))
-            if !existing.contains(where: { hypot($0.x - clamped.x, $0.y - clamped.y) < h * 0.18 }) { return clamped }
         }
-        return nil
     }
 
     func items(phase: RoundPhase, progress: Double) -> [DrawItem] {
-        targets.map { t in
-            .target(center: t.center, radius: t.radius, label: t.part.label, symbol: t.part.symbol,
-                    player: t.player, solid: phase != .telegraph)
-        }
+        [.light(green: phase == .telegraph)]
     }
 
     func judge(poses: [Int: Pose], outlines: [Int: [CGPoint]], players: [Player], settings: GameSettings) -> [Int: RoundResult] {
         var out: [Int: RoundResult] = [:]
         for p in players {
-            let mine = targets.filter { $0.player == p.id }
-            guard !mine.isEmpty else { continue }
-            guard let pose = poses[p.id] else {
-                out[p.id] = RoundResult(note: "Not seen")
-                continue
-            }
             var r = RoundResult()
-            var got = 0
-            for t in mine {
-                guard let pt = pose[t.part.joint] else { continue }
-                if hypot(pt.x - t.center.x, pt.y - t.center.y) <= t.radius * 1.4 {
-                    got += 1
-                    r.goodPoints.append(pt)
-                } else {
-                    r.hitPoints.append(pt)
-                }
-            }
-            r.delta = got * 3
-            if got == mine.count {
-                r.bonus = 3
-                r.clean = true
-                r.note = "Perfect!"
+            let didDance = (danced[p.id] ?? 0) >= danceNeeded
+            if baseline[p.id] == nil {
+                r.note = "Not seen"
+            } else if (maxMotion[p.id] ?? 0) > freezeLimit {
+                r.hitPoints = moved[p.id] ?? []
+                if r.hitPoints.isEmpty, let pose = poses[p.id] { r.hitPoints = Array(pose.points.values) }
+                r.delta = didDance ? 1 : 0
+                r.note = "Wobbly!"
             } else {
-                r.note = got == 0 ? "So close!" : "\(got) of \(mine.count)!"
+                r.delta = 3 + (didDance ? 1 : 0)
+                r.goodPoints = poses[p.id].map { Array($0.points.values) } ?? []
+                r.note = didDance ? "Great dance, perfect statue!" : "Perfect statue!"
+                r.clean = true
             }
             out[p.id] = r
         }
@@ -475,8 +458,8 @@ final class TouchZonesMode: GameMode {
 
     func banner(phase: RoundPhase) -> String {
         switch phase {
-        case .telegraph: return "Find your bubbles..."
-        case .live: return "REACH!"
+        case .telegraph: return "GREEN LIGHT! Dance!"
+        case .live: return "FREEZE!"
         case .frozen: return "SNAP!"
         }
     }

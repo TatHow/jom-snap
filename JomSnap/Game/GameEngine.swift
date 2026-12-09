@@ -189,6 +189,7 @@ final class GameEngine: ObservableObject {
         case .modeIntro:
             if elapsed >= phaseDuration { startRound() }
         case .telegraph:
+            mode.tick(phase: .telegraph, elapsed: elapsed, players: activePlayers)
             items = mode.items(phase: .telegraph, progress: progress)
             if elapsed >= phaseDuration {
                 enter(.live)
@@ -214,7 +215,7 @@ final class GameEngine: ObservableObject {
         case .menu:
             updateMenu(now)
         case .results:
-            if anyFired(.handsUp, hold: 1.5) { openMenu() }
+            if anyFired(.handsUp, hold: 1.5) { continueAfterResults() }
         }
     }
 
@@ -264,7 +265,11 @@ final class GameEngine: ObservableObject {
                 SoundFX.shared.good()
             }
         }
-        if now - lastFaceScan > 0.35 { scanFaces(now) }
+        if now - lastFaceScan > 0.35 && players.contains(where: { $0.avatarQuality < 1 }) { scanFaces(now) }
+        if !photoBusy && photoCount < 5 && !players.isEmpty && now - lastPhotoAt > 3.0
+            && players.contains(where: { $0.avatarQuality < 1.3 }) {
+            takePortraitPhoto(now)
+        }
 
         let readyCount = players.filter(\.isReady).count
         if readyCount > 0 {
@@ -309,6 +314,55 @@ final class GameEngine: ObservableObject {
                     if let i = self.players.firstIndex(where: { $0.id == f.playerID }), f.quality > self.players[i].avatarQuality {
                         self.players[i].avatar = f.avatar
                         self.players[i].avatarQuality = f.quality
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Sharp portraits from a full-resolution still
+
+    private var photoBusy = false
+    private var photoCount = 0
+    private var lastPhotoAt: Double = 0
+
+    private func takePortraitPhoto(_ now: Double) {
+        var poses: [Int: Pose] = [:]
+        for p in players { if let pose = p.pose { poses[p.id] = pose } }
+        guard !poses.isEmpty else { return }
+        photoBusy = true
+        photoCount += 1
+        lastPhotoAt = now
+        let va = frameAspect
+        camera.capturePhoto { [weak self] image in
+            guard let self else { return }
+            guard let image else {
+                DispatchQueue.main.async { self.photoBusy = false }
+                return
+            }
+            // The video is a centered crop of the photo; map each pose into photo coordinates.
+            let pa = CGFloat(image.width) / CGFloat(max(1, image.height))
+            func map(_ p: CGPoint) -> CGPoint {
+                if pa < va { return CGPoint(x: p.x, y: 0.5 + (p.y - 0.5) * (pa / va)) }
+                return CGPoint(x: 0.5 + (p.x - 0.5) * (va / pa), y: p.y)
+            }
+            var mapped: [Int: Pose] = [:]
+            for (id, pose) in poses {
+                var pts: [Joint: CGPoint] = [:]
+                for (j, pt) in pose.points { pts[j] = map(pt) }
+                mapped[id] = Pose(points: pts)
+            }
+            self.faceQueue.async {
+                let finds = VisionJobs.captureFaces(image: image, poses: mapped)
+                DispatchQueue.main.async {
+                    self.photoBusy = false
+                    for f in finds {
+                        // Photo portraits always beat video-frame ones.
+                        let q = f.quality + 1
+                        if let i = self.players.firstIndex(where: { $0.id == f.playerID }), q > self.players[i].avatarQuality {
+                            self.players[i].avatar = f.avatar
+                            self.players[i].avatarQuality = q
+                        }
                     }
                 }
             }
@@ -429,6 +483,8 @@ final class GameEngine: ObservableObject {
     }
 
     func redoSetup() {
+        photoCount = 0
+        lastPhotoAt = 0
         tracker.reset()
         players = []
         snapshots = []
@@ -527,6 +583,7 @@ final class GameEngine: ObservableObject {
             players[i].lastDelta = r.total
             results[id] = r
         }
+        items = mode.items(phase: .frozen, progress: 1)
         let snap = Snapshot(image: image, items: items, poses: poses, results: results, title: "\(modeTitle) · Round \(round + 1)")
         snapshot = snap
         snapshots.append(snap)
@@ -561,11 +618,52 @@ final class GameEngine: ObservableObject {
         }
     }
 
+    // MARK: - Stage stars
+
+    private static let starsKey = "JomSnap.stageStars"
+    @Published private(set) var stageStars: [Int: Int] = {
+        let raw = UserDefaults.standard.dictionary(forKey: GameEngine.starsKey) as? [String: Int] ?? [:]
+        var out: [Int: Int] = [:]
+        for (k, v) in raw { if let i = Int(k) { out[i] = v } }
+        return out
+    }()
+    /// Stars earned in the match that just ended (Dodge & Grab only).
+    @Published private(set) var lastStars: Int?
+
+    private func rateMatch() -> Int {
+        let best = players.map(\.score).max() ?? 0
+        let perRound = Double(best) / Double(max(1, totalRounds))
+        return perRound >= 7 ? 3 : (perRound >= 4 ? 2 : 1)
+    }
+
+    var nextStage: BoxStage? { BoxStage(rawValue: stage.rawValue + 1) }
+
+    /// Both hands up on the results screen: next stage for Dodge & Grab, otherwise the game menu.
+    func continueAfterResults() {
+        if mode.kind == .boxDodge, let next = nextStage {
+            pick(stage: next)
+        } else {
+            openMenu()
+        }
+    }
+
     func endMatch() {
         items = []
         snapshot = nil
         isPaused = false
         scoreboardOrder = players.sorted { $0.score > $1.score }.map(\.id)
+        if mode.kind == .boxDodge {
+            let stars = rateMatch()
+            lastStars = stars
+            if stars > (stageStars[stage.rawValue] ?? 0) {
+                stageStars[stage.rawValue] = stars
+                var raw: [String: Int] = [:]
+                for (k, v) in stageStars { raw[String(k)] = v }
+                UserDefaults.standard.set(raw, forKey: Self.starsKey)
+            }
+        } else {
+            lastStars = nil
+        }
         enter(.results)
         if let w = players.max(by: { $0.score < $1.score }) {
             SoundFX.shared.chime()

@@ -246,7 +246,8 @@ struct Seg {
 
 enum DrawItem {
     case box(CGRect, solid: Bool, alpha: Double, look: BoxLook)
-    case target(center: CGPoint, radius: CGFloat, label: String, symbol: String, player: Int, solid: Bool)
+    case goodie(center: CGPoint, radius: CGFloat, solid: Bool, collected: Bool)
+    case light(green: Bool)
 }
 
 // MARK: - Round results and snapshots
