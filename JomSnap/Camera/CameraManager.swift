@@ -20,9 +20,9 @@ final class CameraManager: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
     /// Called on the video queue: frame image, poses, and a light level (0...1) every 15 frames.
     var onFrame: ((CGImage, [Pose], Double?) -> Void)?
 
-    func start(front: Bool) {
+    func start(_ choice: CameraChoice, mirror: Bool) {
         sessionQueue.async {
-            self.configure(position: front ? .front : .back)
+            self.configure(choice: choice, mirror: mirror)
             if !self.session.isRunning { self.session.startRunning() }
         }
     }
@@ -31,13 +31,24 @@ final class CameraManager: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         sessionQueue.async { if self.session.isRunning { self.session.stopRunning() } }
     }
 
-    private func configure(position: AVCaptureDevice.Position) {
+    private func device(for choice: CameraChoice) -> AVCaptureDevice? {
+        switch choice {
+        case .front:
+            return AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front)
+        case .back:
+            return AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
+        case .ultraWide:
+            return AVCaptureDevice.default(.builtInUltraWideCamera, for: .video, position: .back)
+                ?? AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
+        }
+    }
+
+    private func configure(choice: CameraChoice, mirror: Bool) {
         session.beginConfiguration()
         if session.canSetSessionPreset(.hd1280x720) { session.sessionPreset = .hd1280x720 }
 
         if let input { session.removeInput(input); self.input = nil }
-        guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: position)
-                ?? AVCaptureDevice.default(for: .video),
+        guard let device = device(for: choice) ?? AVCaptureDevice.default(for: .video),
               let newInput = try? AVCaptureDeviceInput(device: device),
               session.canAddInput(newInput) else {
             session.commitConfiguration()
@@ -66,7 +77,7 @@ final class CameraManager: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
 
         if let conn = output.connection(with: .video), conn.isVideoMirroringSupported {
             conn.automaticallyAdjustsVideoMirroring = false
-            conn.isVideoMirrored = (device.position == .front)
+            conn.isVideoMirrored = mirror
         }
         session.commitConfiguration()
 

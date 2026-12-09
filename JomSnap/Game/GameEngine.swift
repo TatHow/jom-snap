@@ -39,7 +39,7 @@ final class GameEngine: ObservableObject {
     @Published var settings: GameSettings {
         didSet {
             settings.save()
-            if oldValue.useFrontCamera != settings.useFrontCamera, cameraStarted { camera.start(front: settings.useFrontCamera) }
+            if (oldValue.camera != settings.camera || oldValue.mirrorView != settings.mirrorView), cameraStarted { camera.start(settings.camera, mirror: settings.mirrorView) }
         }
     }
 
@@ -111,7 +111,7 @@ final class GameEngine: ObservableObject {
 
     private func startCamera() {
         cameraStarted = true
-        camera.start(front: settings.useFrontCamera)
+        camera.start(settings.camera, mirror: settings.mirrorView)
     }
 
     // MARK: - Frames
@@ -510,6 +510,11 @@ final class GameEngine: ObservableObject {
     }
 
     // MARK: - Saving snapshots
+
+    func deleteSnapshots(_ ids: Set<UUID>) {
+        snapshots.removeAll { ids.contains($0.id) }
+        if let s = snapshot, ids.contains(s.id) { snapshot = nil }
+    }
 
     @MainActor
     func save(_ snap: Snapshot, completion: @escaping (Bool) -> Void) {

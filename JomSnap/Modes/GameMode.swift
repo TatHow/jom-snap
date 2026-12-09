@@ -75,38 +75,41 @@ final class BoxDodgeMode: GameMode {
     private var boxes: [MovingBox] = []
 
     func startRound(_ ctx: RoundContext) {
+        // Kid-friendly: few small boxes, long warnings, and a slow ramp.
         let r = ctx.round
-        telegraphDuration = max(1.0, 2.0 - Double(r) * 0.15) + ctx.settings.tvDelay
-        liveDuration = max(2.8, 4.5 - Double(r) * 0.25)
-        let count = min(2 + r, 7)
-        let headY = ctx.avgHeadY, kneeY = ctx.avgKneeY, h = ctx.avgHeight
-        var columnWidth: CGFloat = 0
+        telegraphDuration = max(1.8, 2.8 - Double(r) * 0.1) + ctx.settings.tvDelay
+        liveDuration = max(3.5, 5.0 - Double(r) * 0.15)
+        let count = min(1 + r / 2, 4)
+        let headY = ctx.avgHeadY, footY = ctx.avgFootY, h = ctx.avgHeight
+        let top = clamp(headY - h * 0.08, 0.04, 0.6)
+        let bottom = clamp(ctx.settings.upperBodyOnly ? headY + h * 0.5 : footY, top + 0.2, 0.98)
         var finals: [CGRect] = []
-        for _ in 0..<count {
-            let roll = Int.random(in: 0..<10)
-            if roll < 4 && columnWidth < 0.45 {
-                let w = CGFloat.random(in: 0.12...0.2)
-                columnWidth += w
-                finals.append(CGRect(x: CGFloat.random(in: 0...(1 - w)), y: 0, width: w, height: 1))
-            } else if roll < 6 {
-                // Head-height bar: duck under it.
-                let w = CGFloat.random(in: 0.3...0.5)
-                let bottom = clamp(headY + h * 0.1, 0.15, 0.6)
-                finals.append(CGRect(x: CGFloat.random(in: 0...(1 - w)), y: 0, width: w, height: bottom))
-            } else if roll < 7 && !ctx.settings.upperBodyOnly {
-                // Knee-height bar: hop or lift your legs.
-                let w = CGFloat.random(in: 0.25...0.4)
-                let top = clamp(kneeY, 0.5, 0.92)
-                finals.append(CGRect(x: CGFloat.random(in: 0...(1 - w)), y: top, width: w, height: 1 - top))
-            } else {
-                let w = CGFloat.random(in: 0.14...0.26), hh = CGFloat.random(in: 0.18...0.34)
-                finals.append(CGRect(x: CGFloat.random(in: 0...(1 - w)), y: CGFloat.random(in: 0.08...(0.92 - hh)), width: w, height: hh))
+        for i in 0..<count {
+            var placed: CGRect?
+            for _ in 0..<12 {
+                var candidate: CGRect
+                if r >= 3 && i == 0 && Int.random(in: 0..<3) == 0 {
+                    // A small head-height box to duck under.
+                    let w = CGFloat.random(in: 0.13...0.18)
+                    let hh = clamp(headY + h * 0.06, 0.12, 0.45) - 0.02
+                    candidate = CGRect(x: CGFloat.random(in: 0.05...(0.95 - w)), y: 0.02, width: w, height: max(0.1, hh))
+                } else {
+                    let w = CGFloat.random(in: 0.08...0.12)
+                    let hh = CGFloat.random(in: 0.12...0.18)
+                    let y = CGFloat.random(in: top...max(top, bottom - hh))
+                    candidate = CGRect(x: CGFloat.random(in: 0.04...(0.96 - w)), y: y, width: w, height: hh)
+                }
+                if !finals.contains(where: { $0.insetBy(dx: -0.04, dy: -0.04).intersects(candidate) }) {
+                    placed = candidate
+                    break
+                }
             }
+            if let placed { finals.append(placed) }
         }
         boxes = finals.map { f in
             var vx: CGFloat = 0
-            if r >= 2 && Bool.random() {
-                vx = CGFloat.random(in: 0.05...0.11) * (Bool.random() ? 1 : -1)
+            if r >= 4 && Bool.random() {
+                vx = CGFloat.random(in: 0.02...0.05) * (Bool.random() ? 1 : -1)
             }
             let start = f.offsetBy(dx: -vx * CGFloat(liveDuration), dy: 0)
             return MovingBox(start: start, vx: vx)

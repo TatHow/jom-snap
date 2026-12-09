@@ -183,8 +183,21 @@ struct Player: Identifiable {
 
 // MARK: - Settings
 
+enum CameraChoice: String, Codable, CaseIterable, Identifiable {
+    case back, ultraWide, front
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .back: return "Back (wide)"
+        case .ultraWide: return "Back (ultra wide)"
+        case .front: return "Front"
+        }
+    }
+}
+
 struct GameSettings: Codable, Equatable {
-    var useFrontCamera = true
+    var camera: CameraChoice = .back
+    var mirrorView = true
     var durianSkin = false
     var malaysianVoice = true
     var announcer = true
@@ -192,7 +205,7 @@ struct GameSettings: Codable, Equatable {
     var tvDelay: Double = 0.4
     var roundsPerMatch = 6
 
-    private static let key = "JomSnap.settings.v1"
+    private static let key = "JomSnap.settings.v2"
 
     static func load() -> GameSettings {
         guard let data = UserDefaults.standard.data(forKey: key),

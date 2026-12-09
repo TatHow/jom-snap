@@ -82,14 +82,13 @@ struct HostPanel: View {
 
             Section("Snapshots") {
                 NavigationLink("Snapshot gallery (\(engine.snapshots.count))") { GalleryView(engine: engine) }
-                    .disabled(engine.snapshots.isEmpty)
             }
 
             Section("Settings") {
-                Picker("Camera", selection: $engine.settings.useFrontCamera) {
-                    Text("Front").tag(true)
-                    Text("Back").tag(false)
+                Picker("Camera", selection: $engine.settings.camera) {
+                    ForEach(CameraChoice.allCases) { Text($0.label).tag($0) }
                 }
+                Toggle("Mirror view", isOn: $engine.settings.mirrorView)
                 Stepper("Rounds per match: \(engine.settings.roundsPerMatch)", value: $engine.settings.roundsPerMatch, in: 3...10)
                 VStack(alignment: .leading) {
                     Text("TV delay: \(engine.settings.tvDelay, specifier: "%.1f") s")
@@ -124,22 +123,79 @@ struct HostPanel: View {
 
 struct GalleryView: View {
     @ObservedObject var engine: GameEngine
+    @State private var selecting = false
+    @State private var selected = Set<UUID>()
+    @State private var confirmDelete = false
 
     var body: some View {
         ScrollView {
+            if engine.snapshots.isEmpty {
+                Text("No snapshots yet.").foregroundStyle(.secondary).padding(.top, 40)
+            }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 12)], spacing: 12) {
                 ForEach(engine.snapshots.reversed()) { s in
-                    NavigationLink {
-                        SnapshotDetail(engine: engine, snapshot: s)
-                    } label: {
-                        SnapshotCard(snapshot: s, players: engine.players, settings: engine.settings)
-                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                    if selecting {
+                        Button {
+                            if selected.contains(s.id) { selected.remove(s.id) } else { selected.insert(s.id) }
+                        } label: {
+                            card(s)
+                                .overlay(alignment: .topTrailing) {
+                                    Image(systemName: selected.contains(s.id) ? "checkmark.circle.fill" : "circle")
+                                        .font(.title)
+                                        .foregroundStyle(selected.contains(s.id) ? Color.accentColor : Color.white)
+                                        .shadow(radius: 3)
+                                        .padding(8)
+                                }
+                                .opacity(selected.isEmpty || selected.contains(s.id) ? 1 : 0.6)
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        NavigationLink {
+                            SnapshotDetail(engine: engine, snapshot: s)
+                        } label: {
+                            card(s)
+                        }
                     }
                 }
             }
             .padding()
         }
-        .navigationTitle("Snapshots")
+        .navigationTitle(selecting ? "\(selected.count) selected" : "Snapshots")
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if selecting {
+                    Button(selected.count == engine.snapshots.count ? "Select None" : "Select All") {
+                        if selected.count == engine.snapshots.count { selected = [] } else { selected = Set(engine.snapshots.map(\.id)) }
+                    }
+                    Button(role: .destructive) {
+                        confirmDelete = true
+                    } label: {
+                        Label("Delete", systemImage: "trash")
+                    }
+                    .disabled(selected.isEmpty)
+                    Button("Done") {
+                        selecting = false
+                        selected = []
+                    }
+                } else {
+                    Button("Select") { selecting = true }
+                        .disabled(engine.snapshots.isEmpty)
+                }
+            }
+        }
+        .confirmationDialog("Delete \(selected.count) snapshot\(selected.count == 1 ? "" : "s")?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) {
+                engine.deleteSnapshots(selected)
+                selected = []
+                selecting = false
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+
+    private func card(_ s: Snapshot) -> some View {
+        SnapshotCard(snapshot: s, players: engine.players, settings: engine.settings)
+            .clipShape(RoundedRectangle(cornerRadius: 10))
     }
 }
 
@@ -149,6 +205,8 @@ struct SnapshotDetail: View {
     @State private var confirmSave = false
     @State private var status: String?
     @State private var rendered: UIImage?
+    @State private var confirmDelete = false
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         ScrollView {
@@ -169,6 +227,12 @@ struct SnapshotDetail: View {
                         }
                         .buttonStyle(.bordered)
                     }
+                    Button(role: .destructive) {
+                        confirmDelete = true
+                    } label: {
+                        Label("Delete", systemImage: "trash")
+                    }
+                    .buttonStyle(.bordered)
                 }
                 if let status { Text(status).font(.footnote).foregroundStyle(.secondary) }
             }
@@ -179,6 +243,13 @@ struct SnapshotDetail: View {
         .confirmationDialog("Save this snapshot to Photos?", isPresented: $confirmSave, titleVisibility: .visible) {
             Button("Save") {
                 engine.save(snapshot) { ok in status = ok ? "Saved to Photos." : "Couldn't save. Check Photos access in Settings." }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+        .confirmationDialog("Delete this snapshot?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) {
+                engine.deleteSnapshots([snapshot.id])
+                dismiss()
             }
             Button("Cancel", role: .cancel) {}
         }

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The game as shown on the TV (or on the phone when no TV is connected). Always 16:9.
+/// The game as shown on the TV (or on the phone when no TV is connected). Fills any screen shape.
 struct GameScreenView: View {
     @ObservedObject var engine: GameEngine
     var isTV: Bool
@@ -11,7 +11,6 @@ struct GameScreenView: View {
             GeometryReader { geo in
                 GameCanvas(engine: engine, size: geo.size)
             }
-            .aspectRatio(16.0 / 9.0, contentMode: .fit)
             .clipped()
         }
         .ignoresSafeArea()
@@ -23,14 +22,27 @@ struct GameCanvas: View {
     @ObservedObject var engine: GameEngine
     let size: CGSize
 
-    private var scale: CGFloat { size.height / 720 }
+    /// UI scale so text and panels fit whatever the screen shape is.
+    private var scale: CGFloat { max(0.3, min(size.width / 1280, size.height / 720)) }
+    /// The 16:9 camera world, scaled to fill the screen (edges may be cropped).
+    private var world: CGSize {
+        let k = max(size.width / 16, size.height / 9)
+        return CGSize(width: 16 * k, height: 9 * k)
+    }
     private var frozen: Bool { engine.phase == .snapshot || engine.phase == .reveal }
 
     var body: some View {
         ZStack {
-            background
-            overlayCanvas
-            if engine.phase == .reveal, let snap = engine.snapshot { revealLabels(snap) }
+            ZStack {
+                background
+                shapesLayer
+                overlayCanvas
+                if engine.phase == .reveal, let snap = engine.snapshot { revealLabels(snap) }
+            }
+            .frame(width: world.width, height: world.height)
+            .position(x: size.width / 2, y: size.height / 2)
+            .frame(width: size.width, height: size.height)
+            .clipped()
             hud
             phaseOverlay
             if engine.isPaused { PausedOverlay(scale: scale) }
@@ -53,7 +65,7 @@ struct GameCanvas: View {
             Image(decorative: img, scale: 1)
                 .resizable()
                 .aspectRatio(contentMode: .fill)
-                .frame(width: size.width, height: size.height)
+                .frame(width: world.width, height: world.height)
                 .clipped()
                 .saturation(engine.phase == .setup || engine.phase == .results ? 0.85 : 1)
                 .overlay(Color.black.opacity(engine.phase == .results || engine.phase == .scoreboard || engine.phase == .modeIntro ? 0.55 : 0.1))
@@ -63,41 +75,63 @@ struct GameCanvas: View {
         }
     }
 
-    private var overlayCanvas: some View {
-        let engine = self.engine
-        let size = self.size
-        return Canvas { ctx, sz in
-            let durian = engine.settings.durianSkin
-            switch engine.phase {
-            case .setup:
-                for p in engine.players {
-                    guard let pose = p.pose else { continue }
-                    let prog = p.isReady ? 1 : engine.holdProgress(.handsUp, player: p.id, hold: 1.0)
-                    SceneDrawer.drawRing(pose, color: p.color, progress: prog, in: &ctx, size: sz)
-                    SceneDrawer.drawSkeleton(pose, color: p.color, lineWidth: 3, in: &ctx, size: sz)
+    /// Shapes for the current beat. Drawn as SwiftUI views so they update every frame.
+    private var shapeItems: [DrawItem] {
+        switch engine.phase {
+        case .telegraph, .live: return engine.items
+        case .snapshot, .reveal: return engine.snapshot?.items ?? []
+        default: return []
+        }
+    }
+
+    private var shapesLayer: some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(Array(shapeItems.enumerated()), id: \.offset) { _, item in
+                switch item {
+                case let .box(r, solid, alpha):
+                    BoxView(solid: solid, alpha: alpha, durian: engine.settings.durianSkin, scale: scale)
+                        .frame(width: r.width * world.width, height: r.height * world.height)
+                        .position(x: r.midX * world.width, y: r.midY * world.height)
                 }
-            case .telegraph, .live:
-                SceneDrawer.drawItems(engine.items, in: &ctx, size: sz, durian: durian)
-                for p in engine.activePlayers {
-                    guard let pose = p.pose else { continue }
-                    SceneDrawer.drawSkeleton(pose, color: p.color, lineWidth: 4, in: &ctx, size: sz)
-                }
-            case .snapshot, .reveal:
-                if let snap = engine.snapshot {
-                    SceneDrawer.drawItems(snap.items, in: &ctx, size: sz, durian: durian)
-                    for (id, pose) in snap.poses {
-                        SceneDrawer.drawSkeleton(pose, color: PlayerPalette.color(id), lineWidth: 3, in: &ctx, size: sz)
-                        if let r = snap.results[id] {
-                            SceneDrawer.drawGlows(r.goodPoints, color: .green, radius: 9, in: &ctx, size: sz)
-                            SceneDrawer.drawGlows(r.hitPoints, color: .red, radius: 15, in: &ctx, size: sz)
-                        }
-                    }
-                }
-            default:
-                break
             }
         }
-        .frame(width: size.width, height: size.height)
+        .frame(width: world.width, height: world.height)
+        .allowsHitTesting(false)
+    }
+
+    private var overlayCanvas: some View {
+        let engine = self.engine
+        return TimelineView(.animation) { _ in
+            Canvas { ctx, sz in
+                switch engine.phase {
+                case .setup:
+                    for p in engine.players {
+                        guard let pose = p.pose else { continue }
+                        let prog = p.isReady ? 1 : engine.holdProgress(.handsUp, player: p.id, hold: 1.0)
+                        SceneDrawer.drawRing(pose, color: p.color, progress: prog, in: &ctx, size: sz)
+                        SceneDrawer.drawSkeleton(pose, color: p.color, lineWidth: 3, in: &ctx, size: sz)
+                    }
+                case .telegraph, .live:
+                    for p in engine.activePlayers {
+                        guard let pose = p.pose else { continue }
+                        SceneDrawer.drawSkeleton(pose, color: p.color, lineWidth: 4, in: &ctx, size: sz)
+                    }
+                case .snapshot, .reveal:
+                    if let snap = engine.snapshot {
+                        for (id, pose) in snap.poses {
+                            SceneDrawer.drawSkeleton(pose, color: PlayerPalette.color(id), lineWidth: 3, in: &ctx, size: sz)
+                            if let r = snap.results[id] {
+                                SceneDrawer.drawGlows(r.goodPoints, color: .green, radius: 9, in: &ctx, size: sz)
+                                SceneDrawer.drawGlows(r.hitPoints, color: .red, radius: 15, in: &ctx, size: sz)
+                            }
+                        }
+                    }
+                default:
+                    break
+                }
+            }
+        }
+        .frame(width: world.width, height: world.height)
         .allowsHitTesting(false)
     }
 
@@ -115,11 +149,11 @@ struct GameCanvas: View {
                             .foregroundStyle(.white)
                     }
                     .shadow(color: .black, radius: 4)
-                    .position(x: head.x * size.width, y: max(60 * scale, head.y * size.height - 90 * scale) - rise)
+                    .position(x: head.x * world.width, y: max(60 * scale, head.y * world.height - 90 * scale) - rise)
                 }
             }
         }
-        .frame(width: size.width, height: size.height)
+        .frame(width: world.width, height: world.height)
     }
 
     // MARK: HUD
@@ -206,6 +240,53 @@ struct GameCanvas: View {
 }
 
 // MARK: - Pieces
+
+struct BoxView: View {
+    let solid: Bool
+    let alpha: Double
+    let durian: Bool
+    let scale: CGFloat
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 10 * scale)
+        if !solid {
+            shape.fill(Color.white.opacity(0.12 * alpha))
+                .overlay(shape.stroke(Color.white.opacity(alpha), style: StrokeStyle(lineWidth: 4 * scale, dash: [14 * scale, 10 * scale])))
+        } else if durian {
+            shape.fill(Color(red: 0.47, green: 0.56, blue: 0.13).opacity(0.9))
+                .overlay(DurianSpikes().fill(Color(red: 0.3, green: 0.36, blue: 0.05).opacity(0.9)).clipShape(shape))
+                .overlay(shape.stroke(Color(red: 0.95, green: 0.85, blue: 0.3), lineWidth: 4 * scale))
+        } else {
+            shape.fill(LinearGradient(colors: [Color(red: 1, green: 0.3, blue: 0.35).opacity(0.85),
+                                              Color(red: 1, green: 0.55, blue: 0.1).opacity(0.8)],
+                                      startPoint: .topLeading, endPoint: .bottomTrailing))
+                .overlay(shape.stroke(Color.white, lineWidth: 4 * scale))
+                .shadow(color: .black.opacity(0.4), radius: 6 * scale)
+        }
+    }
+}
+
+struct DurianSpikes: Shape {
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        let step: CGFloat = 26
+        var y = r.minY + step / 2
+        var row = 0
+        while y < r.maxY - 6 {
+            var x = r.minX + (row % 2 == 0 ? step / 2 : step)
+            while x < r.maxX - 6 {
+                p.move(to: CGPoint(x: x, y: y - 8))
+                p.addLine(to: CGPoint(x: x + 7, y: y + 6))
+                p.addLine(to: CGPoint(x: x - 7, y: y + 6))
+                p.closeSubpath()
+                x += step
+            }
+            y += step
+            row += 1
+        }
+        return p
+    }
+}
 
 struct AvatarView: View {
     let player: Player
