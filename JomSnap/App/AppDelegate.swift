@@ -31,6 +31,7 @@ final class FullScreenHostingController<Content: View>: UIHostingController<Cont
 }
 
 /// The phone: the game itself, or host controls while the TV shows the game.
+@objc(JomSnapSceneDelegate)
 final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
 
@@ -44,7 +45,11 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 }
 
-/// The TV over AirPlay Screen Mirroring: a full-screen game view of its own.
+/// The TV over AirPlay Screen Mirroring: a full-screen game view of its own, at the TV's own size and shape.
+/// Declared in Info.plist (UIWindowSceneSessionRoleExternalDisplayNonInteractive) so iOS hands the app a separate
+/// TV scene instead of mirroring the phone. Note: apps built with the iOS 27 SDK must also call
+/// registerSceneAccessory(.externalNonInteractive(...)); add that once GitHub's runners have Xcode 27.
+@objc(JomSnapExternalSceneDelegate)
 final class ExternalSceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
 

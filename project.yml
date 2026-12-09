@@ -7,8 +7,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.5.0"
-    CURRENT_PROJECT_VERSION: "6"
+    MARKETING_VERSION: "1.5.1"
+    CURRENT_PROJECT_VERSION: "7"
 targets:
   JomSnap:
     type: application
@@ -32,6 +32,13 @@ targets:
           - UIInterfaceOrientationLandscapeRight
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
+          UISceneConfigurations:
+            UIWindowSceneSessionRoleApplication:
+              - UISceneConfigurationName: Phone
+                UISceneDelegateClassName: JomSnapSceneDelegate
+            UIWindowSceneSessionRoleExternalDisplayNonInteractive:
+              - UISceneConfigurationName: TV
+                UISceneDelegateClassName: JomSnapExternalSceneDelegate
         NSCameraUsageDescription: "Jom Snap! uses the camera to track where each player's body is during the game. Everything is processed on this iPhone and no video or face data leaves it."
         NSPhotoLibraryAddUsageDescription: "Jom Snap! saves a game snapshot to Photos only when you choose to save it."
     settings:
