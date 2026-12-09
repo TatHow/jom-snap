@@ -3,7 +3,7 @@ import AVFoundation
 import Photos
 
 enum Phase: Equatable {
-    case needsCamera, setup, modeIntro, telegraph, live, snapshot, reveal, scoreboard, results
+    case needsCamera, setup, menu, modeIntro, telegraph, live, snapshot, reveal, scoreboard, results
 
     var inRound: Bool { [Phase.modeIntro, .telegraph, .live, .snapshot, .reveal, .scoreboard].contains(self) }
 }
@@ -184,7 +184,7 @@ final class GameEngine: ObservableObject {
             if elapsed >= phaseDuration {
                 enter(.live)
                 banner = mode.banner(phase: .live)
-                SoundFX.shared.say(settings.malaysianVoice ? "Jom!" : "Go!", malay: settings.malaysianVoice)
+                if settings.announcer { SoundFX.shared.say("Go!") }
             }
         case .live:
             mode.tick(phase: .live, elapsed: elapsed, players: activePlayers)
@@ -202,8 +202,10 @@ final class GameEngine: ObservableObject {
         case .scoreboard:
             checkJoiners(now)
             if elapsed >= phaseDuration { nextRound() }
+        case .menu:
+            updateMenu(now)
         case .results:
-            if anyFired(.handsUp, hold: 1.5) { startMatch() }
+            if anyFired(.handsUp, hold: 1.5) { openMenu() }
         }
     }
 
@@ -314,7 +316,64 @@ final class GameEngine: ObservableObject {
         firstReadyAt = nil
         readyDeadline = nil
         SoundFX.shared.chime()
-        startMatch()
+        openMenu()
+    }
+
+    // MARK: - Game menu (point with a raised hand, hold 1.5 s to pick)
+
+    @Published private(set) var menuCursor: CGPoint?
+    @Published private(set) var menuHover: Int?
+    @Published private(set) var menuHoverProgress: Double = 0
+    @Published private(set) var menuOwner: Int?
+    private var menuHoverStart: Double = 0
+    private var ownerActiveAt: Double = 0
+    private var smoothCursor: CGPoint?
+
+    func openMenu() {
+        items = []
+        snapshot = nil
+        isPaused = false
+        menuOwner = nil
+        menuCursor = nil
+        menuHover = nil
+        menuHoverProgress = 0
+        smoothCursor = nil
+        banner = "Pick a game!"
+        enter(.menu)
+    }
+
+    private func updateMenu(_ now: Double) {
+        // One cursor: the first player to raise a hand controls the menu.
+        if let o = menuOwner, let pose = players.first(where: { $0.id == o })?.pose, Gestures.activeWrist(pose) != nil {
+            ownerActiveAt = now
+        } else if menuOwner == nil || now - ownerActiveAt > 1.5 {
+            menuOwner = activePlayers.first(where: { $0.pose.flatMap(Gestures.raisedWrist) != nil })?.id
+            smoothCursor = nil
+            if menuOwner != nil { ownerActiveAt = now }
+        }
+        guard let o = menuOwner, let pose = players.first(where: { $0.id == o })?.pose,
+              let wrist = Gestures.activeWrist(pose), let target = Gestures.cursor(for: wrist, in: pose) else {
+            if now - ownerActiveAt > 0.4 {
+                menuCursor = nil
+                menuHover = nil
+                menuHoverProgress = 0
+            }
+            return
+        }
+        let prev = smoothCursor ?? target
+        let c = CGPoint(x: prev.x + (target.x - prev.x) * 0.3, y: prev.y + (target.y - prev.y) * 0.3)
+        smoothCursor = c
+        menuCursor = c
+        let idx = MenuLayout.tileIndex(at: c)
+        if idx != menuHover {
+            menuHover = idx
+            menuHoverStart = now
+        }
+        menuHoverProgress = idx == nil ? 0 : min(1, (now - menuHoverStart) / 1.5)
+        if menuHoverProgress >= 1, let idx {
+            SoundFX.shared.good()
+            startMatch(ModeKind.allCases[idx])
+        }
     }
 
     func redoSetup() {
@@ -330,7 +389,10 @@ final class GameEngine: ObservableObject {
 
     // MARK: - Match flow
 
-    func startMatch() {
+    private(set) var lastKind: ModeKind = .boxDodge
+
+    func startMatch(_ kind: ModeKind? = nil) {
+        if let kind { lastKind = kind }
         for i in players.indices {
             players[i].score = 0
             players[i].lastDelta = 0
@@ -341,11 +403,11 @@ final class GameEngine: ObservableObject {
         snapshot = nil
         round = 0
         totalRounds = settings.roundsPerMatch
-        mode = ModeKind.boxDodge.make()
+        mode = lastKind.make()
         items = []
         banner = mode.kind.title
         enter(.modeIntro)
-        SoundFX.shared.say(settings.malaysianVoice ? "Jom! Box Dodge!" : "Box Dodge! Get ready!", malay: false)
+        if settings.announcer { SoundFX.shared.say("\(mode.kind.title)! Get ready!") }
     }
 
     private func startRound() {
@@ -419,7 +481,7 @@ final class GameEngine: ObservableObject {
         banner = ""
         if anyHit {
             SoundFX.shared.hit()
-            if settings.announcer { SoundFX.shared.say(settings.malaysianVoice ? "Alamak!" : "Ouch!", malay: settings.malaysianVoice) }
+            if settings.announcer { SoundFX.shared.say(["Ouch!", "Oops!", "Gotcha!"].randomElement()!) }
         } else {
             SoundFX.shared.chime()
             if settings.announcer { SoundFX.shared.say("Clean!") }
@@ -496,6 +558,7 @@ final class GameEngine: ObservableObject {
 
     func skip() {
         switch phase {
+        case .menu: startMatch()
         case .modeIntro: startRound()
         case .reveal: showScoreboard()
         case .scoreboard: nextRound()

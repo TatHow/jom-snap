@@ -13,6 +13,15 @@ enum SceneDrawer {
             switch item {
             case let .box(r, solid, alpha):
                 drawBox(rect(r, size), solid: solid, alpha: alpha, durian: durian, in: &ctx)
+            case let .target(center, radius, label, _, player, solid):
+                let c = pt(center, size)
+                let rr = radius * size.height
+                let circle = Path(ellipseIn: CGRect(x: c.x - rr, y: c.y - rr, width: rr * 2, height: rr * 2))
+                let color = PlayerPalette.color(player)
+                ctx.fill(circle, with: .color(color.opacity(solid ? 0.45 : 0.15)))
+                ctx.stroke(circle, with: .color(.white), style: StrokeStyle(lineWidth: max(2, rr * 0.08), dash: solid ? [] : [10, 8]))
+                ctx.draw(Text(label).font(.system(size: max(10, rr * 0.32), weight: .heavy, design: .rounded)).foregroundColor(.white),
+                         at: CGPoint(x: c.x, y: c.y + rr + max(8, rr * 0.25)))
             }
         }
     }

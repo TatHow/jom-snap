@@ -68,7 +68,7 @@ struct GameCanvas: View {
                 .frame(width: world.width, height: world.height)
                 .clipped()
                 .saturation(engine.phase == .setup || engine.phase == .results ? 0.85 : 1)
-                .overlay(Color.black.opacity(engine.phase == .results || engine.phase == .scoreboard || engine.phase == .modeIntro ? 0.55 : 0.1))
+                .overlay(Color.black.opacity([Phase.results, .scoreboard, .modeIntro, .menu].contains(engine.phase) ? 0.5 : 0.05))
         } else {
             LinearGradient(colors: [Color(red: 1, green: 0.25, blue: 0.55), Color(red: 1, green: 0.62, blue: 0.15)],
                            startPoint: .top, endPoint: .bottom)
@@ -92,6 +92,10 @@ struct GameCanvas: View {
                     BoxView(solid: solid, alpha: alpha, durian: engine.settings.durianSkin, scale: scale)
                         .frame(width: r.width * world.width, height: r.height * world.height)
                         .position(x: r.midX * world.width, y: r.midY * world.height)
+                case let .target(center, radius, label, symbol, player, solid):
+                    TargetView(label: label, symbol: symbol, color: PlayerPalette.color(player), solid: solid,
+                               radius: radius * world.height, scale: scale, t: engine.elapsed)
+                        .position(x: center.x * world.width, y: center.y * world.height)
                 }
             }
         }
@@ -142,13 +146,16 @@ struct GameCanvas: View {
                 if let r = snap.results[id], let pose = snap.poses[id], let head = pose.head {
                     VStack(spacing: 2 * scale) {
                         Text(r.total > 0 ? "+\(r.total)" : "\(r.total)")
-                            .font(.system(size: 64 * scale, weight: .black, design: .rounded))
-                            .foregroundStyle(r.total >= 0 ? Color.green : Color.red)
+                            .font(Theme.font(70 * scale, .black))
+                            .foregroundStyle(r.total >= 0 ? Theme.mint : Theme.coral)
+                            .outlined(.white, width: 3 * scale)
                         Text(r.note)
-                            .font(.system(size: 24 * scale, weight: .bold, design: .rounded))
-                            .foregroundStyle(.white)
+                            .font(Theme.font(22 * scale, .heavy))
+                            .foregroundStyle(Theme.navy)
+                            .padding(.horizontal, 12 * scale).padding(.vertical, 4 * scale)
+                            .background(Capsule().fill(Color.white))
                     }
-                    .shadow(color: .black, radius: 4)
+                    .scaleEffect(0.6 + 0.4 * min(1, engine.elapsed / 0.35))
                     .position(x: head.x * world.width, y: max(60 * scale, head.y * world.height - 90 * scale) - rise)
                 }
             }
@@ -162,80 +169,83 @@ struct GameCanvas: View {
         if [Phase.telegraph, .live, .snapshot, .reveal].contains(engine.phase) {
             VStack(spacing: 0) {
                 HStack(alignment: .top) {
-                    Text("\(engine.mode.kind.title) · Round \(engine.round + 1)/\(engine.totalRounds)")
-                        .font(.system(size: 22 * scale, weight: .bold, design: .rounded))
-                        .padding(.horizontal, 14 * scale).padding(.vertical, 6 * scale)
-                        .background(Capsule().fill(Color.black.opacity(0.55)))
-                    Spacer()
                     HStack(spacing: 10 * scale) {
+                        Image(systemName: engine.mode.kind.symbol)
+                            .font(.system(size: 22 * scale, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 42 * scale, height: 42 * scale)
+                            .background(Circle().fill(LinearGradient(colors: engine.mode.kind.colors, startPoint: .top, endPoint: .bottom)))
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(engine.mode.kind.title).font(Theme.font(20 * scale, .black))
+                            Text("Round \(engine.round + 1) of \(engine.totalRounds)").font(Theme.font(15 * scale, .bold)).opacity(0.7)
+                        }
+                        .foregroundStyle(Theme.navy)
+                    }
+                    .padding(.leading, 6 * scale).padding(.trailing, 18 * scale).padding(.vertical, 6 * scale)
+                    .partyCard(radius: 30 * scale, scale: scale)
+                    Spacer()
+                    HStack(spacing: 8 * scale) {
                         ForEach(engine.players) { p in
                             HStack(spacing: 6 * scale) {
                                 AvatarView(player: p, size: 40 * scale)
-                                Text("\(p.score)").font(.system(size: 24 * scale, weight: .heavy, design: .rounded))
+                                Text("\(p.score)").font(Theme.font(24 * scale, .black)).foregroundStyle(Theme.navy)
+                                    .contentTransition(.numericText())
                             }
-                            .opacity(p.isAway ? 0.4 : 1)
+                            .padding(.leading, 4 * scale).padding(.trailing, 12 * scale).padding(.vertical, 4 * scale)
+                            .partyCard(p.color, radius: 26 * scale, scale: scale * 0.6)
+                            .opacity(p.isAway ? 0.45 : 1)
                         }
                     }
-                    .padding(.horizontal, 10 * scale).padding(.vertical, 5 * scale)
-                    .background(Capsule().fill(Color.black.opacity(0.55)))
                 }
-                .foregroundStyle(.white)
-                .padding(16 * scale)
+                .padding(.horizontal, 28 * scale).padding(.top, 16 * scale)
 
                 if !engine.banner.isEmpty {
-                    Text(engine.banner)
-                        .font(.system(size: (engine.phase == .live ? 72 : 46) * scale, weight: .black, design: .rounded))
-                        .foregroundStyle(engine.phase == .live ? Color.yellow : Color.white)
-                        .shadow(color: .black.opacity(0.8), radius: 6)
-                        .scaleEffect(engine.phase == .live ? 1 + 0.08 * CGFloat(sin(engine.elapsed * 10)) : 1)
+                    PillBanner(text: engine.banner, size: (engine.phase == .live ? 64 : 38) * scale,
+                               fill: engine.phase == .live ? LinearGradient(colors: engine.mode.kind.colors, startPoint: .leading, endPoint: .trailing) : Theme.sky)
+                        .scaleEffect(engine.phase == .live ? 1 + 0.05 * CGFloat(sin(engine.elapsed * 9)) : 1)
+                        .rotationEffect(.degrees(engine.phase == .live ? -3 : 0))
+                        .padding(.top, 10 * scale)
+                        .id(engine.banner)
+                        .transition(.scale(scale: 0.3).combined(with: .opacity))
                 }
                 Spacer()
                 if engine.phase == .live {
-                    let remaining = max(0, Int(ceil(engine.phaseDuration - engine.elapsed)))
-                    Text("\(remaining)")
-                        .font(.system(size: 96 * scale, weight: .black, design: .rounded))
-                        .foregroundStyle(.white)
-                        .shadow(color: .black, radius: 6)
-                        .padding(.bottom, 20 * scale)
+                    let left = engine.phaseDuration - engine.elapsed
+                    CountdownBadge(number: max(0, Int(ceil(left))), size: 120 * scale, pulse: left - floor(left))
+                        .padding(.bottom, 24 * scale)
                 } else if engine.phase == .telegraph {
-                    ProgressView(value: engine.progress)
-                        .tint(.yellow)
-                        .frame(width: 400 * scale)
-                        .scaleEffect(y: 3)
-                        .padding(.bottom, 40 * scale)
+                    ChunkyBar(value: engine.progress, width: 460 * scale, height: 30 * scale)
+                        .padding(.bottom, 36 * scale)
                 }
             }
+            .animation(Theme.bounce, value: engine.banner)
         }
     }
 
     // MARK: Phase screens
 
     @ViewBuilder private var phaseOverlay: some View {
-        switch engine.phase {
-        case .needsCamera:
-            MessageCard(scale: scale, title: "Camera access needed",
-                        text: "Jom Snap! needs the camera to see players. Turn it on in Settings > Privacy & Security > Camera > Jom Snap!.")
-        case .setup:
-            SetupOverlay(engine: engine, scale: scale)
-        case .modeIntro:
-            VStack(spacing: 18 * scale) {
-                Image(systemName: engine.mode.kind.symbol).font(.system(size: 90 * scale))
-                Text(engine.mode.kind.title).font(.system(size: 80 * scale, weight: .black, design: .rounded))
-                Text(engine.mode.kind.howTo).font(.system(size: 30 * scale, weight: .semibold, design: .rounded))
-                    .multilineTextAlignment(.center).frame(maxWidth: 900 * scale)
-                Text("Head −3 · Torso −2 · Arms & legs −1 · Clean round +5")
-                    .font(.system(size: 22 * scale, weight: .medium, design: .rounded)).opacity(0.85)
-                Text("Hands on head to pause · T-pose to skip")
-                    .font(.system(size: 18 * scale, weight: .medium, design: .rounded)).opacity(0.6)
+        Group {
+            switch engine.phase {
+            case .needsCamera:
+                MessageCard(scale: scale, title: "Camera access needed",
+                            text: "Jom Snap! needs the camera to see players. Turn it on in Settings > Privacy & Security > Camera > Jom Snap!.")
+            case .setup:
+                SetupOverlay(engine: engine, scale: scale)
+            case .menu:
+                MenuOverlay(engine: engine, scale: scale, size: size)
+            case .modeIntro:
+                ModeIntroCard(kind: engine.mode.kind, scale: scale, elapsed: engine.elapsed)
+            case .scoreboard:
+                ScoreboardOverlay(engine: engine, scale: scale, title: "Round \(engine.round + 1) of \(engine.totalRounds)")
+            case .results:
+                ResultsOverlay(engine: engine, scale: scale)
+            default:
+                EmptyView()
             }
-            .foregroundStyle(.white)
-        case .scoreboard:
-            ScoreboardOverlay(engine: engine, scale: scale, title: "Round \(engine.round + 1) of \(engine.totalRounds)")
-        case .results:
-            ResultsOverlay(engine: engine, scale: scale)
-        default:
-            EmptyView()
         }
+        .transition(.scale(scale: 0.85).combined(with: .opacity))
+        .animation(Theme.bounce, value: engine.phase)
     }
 }
 
@@ -304,191 +314,6 @@ struct AvatarView: View {
         .frame(width: size, height: size)
         .clipShape(Circle())
         .overlay(Circle().stroke(player.color, lineWidth: max(2, size * 0.07)))
-    }
-}
-
-struct MessageCard: View {
-    let scale: CGFloat
-    let title: String
-    let text: String
-
-    var body: some View {
-        VStack(spacing: 16 * scale) {
-            Text(title).font(.system(size: 44 * scale, weight: .black, design: .rounded))
-            Text(text).font(.system(size: 26 * scale, weight: .medium, design: .rounded)).multilineTextAlignment(.center)
-        }
-        .foregroundStyle(.white)
-        .padding(40 * scale)
-        .background(RoundedRectangle(cornerRadius: 30 * scale).fill(Color.black.opacity(0.7)))
-        .frame(maxWidth: 1000 * scale)
-    }
-}
-
-struct PausedOverlay: View {
-    let scale: CGFloat
-    var body: some View {
-        ZStack {
-            Color.black.opacity(0.6)
-            VStack(spacing: 14 * scale) {
-                Image(systemName: "pause.circle.fill").font(.system(size: 100 * scale))
-                Text("Paused").font(.system(size: 70 * scale, weight: .black, design: .rounded))
-                Text("Raise both hands to carry on").font(.system(size: 28 * scale, weight: .semibold, design: .rounded))
-            }
-            .foregroundStyle(.white)
-        }
-    }
-}
-
-struct SetupOverlay: View {
-    @ObservedObject var engine: GameEngine
-    let scale: CGFloat
-
-    var body: some View {
-        ZStack {
-            // Floor guide: where to stand.
-            GeometryReader { g in
-                Path { p in
-                    let w = g.size.width, h = g.size.height
-                    p.move(to: CGPoint(x: w * 0.28, y: h * 0.86))
-                    p.addLine(to: CGPoint(x: w * 0.72, y: h * 0.86))
-                    p.addLine(to: CGPoint(x: w * 0.92, y: h))
-                    p.addLine(to: CGPoint(x: w * 0.08, y: h))
-                    p.closeSubpath()
-                }
-                .fill(Color.white.opacity(0.12))
-            }
-            .allowsHitTesting(false)
-
-            VStack(spacing: 10 * scale) {
-                HStack(alignment: .center) {
-                    Text("Jom Snap!")
-                        .font(.system(size: 54 * scale, weight: .black, design: .rounded))
-                        .foregroundStyle(LinearGradient(colors: [.pink, .orange, .yellow], startPoint: .leading, endPoint: .trailing))
-                        .shadow(color: .black.opacity(0.6), radius: 4)
-                    Spacer()
-                    LightMeter(level: engine.lightLevel, scale: scale)
-                }
-                Text(engine.hint)
-                    .font(.system(size: 30 * scale, weight: .heavy, design: .rounded))
-                    .foregroundStyle(.white)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 22 * scale).padding(.vertical, 10 * scale)
-                    .background(Capsule().fill(Color.black.opacity(0.6)))
-                if let d = engine.readyDeadline {
-                    Text("Starting in \(max(0, Int(ceil(d - engine.clock))))...")
-                        .font(.system(size: 26 * scale, weight: .bold, design: .rounded))
-                        .foregroundStyle(.yellow)
-                        .shadow(color: .black, radius: 3)
-                }
-                Spacer()
-                HStack(spacing: 22 * scale) {
-                    ForEach(engine.players) { p in
-                        VStack(spacing: 6 * scale) {
-                            AvatarView(player: p, size: 96 * scale)
-                            Text(p.isReady ? "\(p.name) ready!" : p.name)
-                                .font(.system(size: 22 * scale, weight: .heavy, design: .rounded))
-                                .foregroundStyle(p.isReady ? Color.green : Color.white)
-                        }
-                        .padding(10 * scale)
-                        .background(RoundedRectangle(cornerRadius: 18 * scale).fill(Color.black.opacity(0.55)))
-                    }
-                }
-                .padding(.bottom, 14 * scale)
-            }
-            .padding(20 * scale)
-        }
-    }
-}
-
-struct LightMeter: View {
-    let level: Double
-    let scale: CGFloat
-
-    var body: some View {
-        let ok = level >= 0.14
-        HStack(spacing: 8 * scale) {
-            Image(systemName: ok ? "sun.max.fill" : "moon.fill")
-            ProgressView(value: min(1, level / 0.5)).tint(ok ? .green : .red).frame(width: 110 * scale)
-        }
-        .font(.system(size: 22 * scale))
-        .foregroundStyle(.white)
-        .padding(.horizontal, 14 * scale).padding(.vertical, 8 * scale)
-        .background(Capsule().fill(Color.black.opacity(0.55)))
-    }
-}
-
-struct ScoreboardOverlay: View {
-    @ObservedObject var engine: GameEngine
-    let scale: CGFloat
-    let title: String
-
-    var body: some View {
-        VStack(spacing: 14 * scale) {
-            Text(title).font(.system(size: 40 * scale, weight: .black, design: .rounded))
-            ForEach(Array(engine.scoreboardOrder.enumerated()), id: \.element) { rank, id in
-                if let p = engine.players.first(where: { $0.id == id }) {
-                    HStack(spacing: 18 * scale) {
-                        Text("\(rank + 1)").font(.system(size: 34 * scale, weight: .black, design: .rounded)).frame(width: 40 * scale)
-                        AvatarView(player: p, size: 70 * scale)
-                        Text(p.name).font(.system(size: 32 * scale, weight: .heavy, design: .rounded))
-                        if p.doubleBonusNext { Image(systemName: "flame.fill").foregroundStyle(.orange) }
-                        Spacer()
-                        if p.lastDelta != 0 {
-                            Text(p.lastDelta > 0 ? "+\(p.lastDelta)" : "\(p.lastDelta)")
-                                .font(.system(size: 26 * scale, weight: .bold, design: .rounded))
-                                .foregroundStyle(p.lastDelta > 0 ? Color.green : Color.red)
-                        }
-                        Text("\(p.score)").font(.system(size: 40 * scale, weight: .black, design: .rounded)).frame(minWidth: 90 * scale, alignment: .trailing)
-                    }
-                    .padding(.horizontal, 24 * scale).padding(.vertical, 8 * scale)
-                    .background(RoundedRectangle(cornerRadius: 18 * scale).fill(p.color.opacity(0.3)))
-                    .frame(width: 760 * scale)
-                }
-            }
-        }
-        .foregroundStyle(.white)
-    }
-}
-
-struct ResultsOverlay: View {
-    @ObservedObject var engine: GameEngine
-    let scale: CGFloat
-
-    var body: some View {
-        VStack(spacing: 14 * scale) {
-            if let id = engine.scoreboardOrder.first, let w = engine.players.first(where: { $0.id == id }) {
-                AvatarView(player: w, size: 150 * scale)
-                Text("\(w.name) wins!").font(.system(size: 64 * scale, weight: .black, design: .rounded))
-            }
-            HStack(spacing: 26 * scale) {
-                ForEach(Array(engine.scoreboardOrder.enumerated()), id: \.element) { rank, id in
-                    if let p = engine.players.first(where: { $0.id == id }) {
-                        VStack(spacing: 4 * scale) {
-                            Text("#\(rank + 1)").font(.system(size: 22 * scale, weight: .bold, design: .rounded))
-                            AvatarView(player: p, size: 64 * scale)
-                            Text("\(p.score)").font(.system(size: 30 * scale, weight: .black, design: .rounded))
-                        }
-                    }
-                }
-            }
-            if !engine.snapshots.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 12 * scale) {
-                        ForEach(engine.snapshots.suffix(6)) { s in
-                            SnapshotCard(snapshot: s, players: engine.players, settings: engine.settings)
-                                .frame(width: 220 * scale, height: 124 * scale)
-                                .clipShape(RoundedRectangle(cornerRadius: 10 * scale))
-                        }
-                    }
-                }
-                .frame(maxWidth: 1400 * scale, maxHeight: 130 * scale)
-            }
-            Text("Raise both hands to play again")
-                .font(.system(size: 28 * scale, weight: .heavy, design: .rounded))
-                .foregroundStyle(.yellow)
-        }
-        .foregroundStyle(.white)
-        .padding(20 * scale)
     }
 }
 

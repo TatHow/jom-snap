@@ -63,8 +63,17 @@ struct HostPanel: View {
                 case .setup:
                     Button("Start with \(engine.players.count) player\(engine.players.count == 1 ? "" : "s")") { engine.lockPlayers() }
                         .disabled(engine.players.isEmpty)
+                case .menu:
+                    ForEach(ModeKind.allCases) { kind in
+                        Button {
+                            engine.startMatch(kind)
+                        } label: {
+                            Label("Play \(kind.title)", systemImage: kind.symbol)
+                        }
+                    }
                 case .results:
                     Button("Play again") { engine.startMatch() }
+                    Button("Game menu") { engine.openMenu() }
                     Button("New players") { engine.redoSetup() }
                 case .needsCamera:
                     Button("Open Settings") {
@@ -97,11 +106,10 @@ struct HostPanel: View {
                 Toggle("Upper body only (small rooms)", isOn: $engine.settings.upperBodyOnly)
                 Toggle("Durian boxes", isOn: $engine.settings.durianSkin)
                 Toggle("Announcer voice", isOn: $engine.settings.announcer)
-                Toggle("Malaysian voice lines (Jom! Alamak!)", isOn: $engine.settings.malaysianVoice)
             }
 
             Section {
-                Text("Gestures: raise both hands to lock in or play again. Both hands on your head for 1 s pauses. A T-pose for 1 s skips ahead.")
+                Text("Gestures: raise both hands to lock in or open the game menu. In the menu, raise a hand to point and hold still to pick. Both hands on your head for 1 s pauses. A T-pose for 1 s skips ahead.")
                 Text("Privacy: all camera processing stays on this iPhone. Face avatars are kept only while the app is open. Snapshots are saved only when you tap Save.")
             }
             .font(.footnote)
@@ -116,6 +124,7 @@ struct HostPanel: View {
         case .needsCamera: return "Camera access is off."
         case .setup: return "\(engine.players.count) player(s) in frame. Each raises both hands to lock in."
         case .results: return "Match over."
+        case .menu: return "Pick a game: point with a raised hand and hold, or tap below."
         default: return "Round \(engine.round + 1) of \(engine.totalRounds)"
         }
     }

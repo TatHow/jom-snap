@@ -199,13 +199,12 @@ struct GameSettings: Codable, Equatable {
     var camera: CameraChoice = .back
     var mirrorView = true
     var durianSkin = false
-    var malaysianVoice = true
     var announcer = true
     var upperBodyOnly = false
     var tvDelay: Double = 0.4
     var roundsPerMatch = 6
 
-    private static let key = "JomSnap.settings.v2"
+    private static let key = "JomSnap.settings.v3"
 
     static func load() -> GameSettings {
         guard let data = UserDefaults.standard.data(forKey: key),
@@ -246,6 +245,7 @@ struct Seg {
 
 enum DrawItem {
     case box(CGRect, solid: Bool, alpha: Double)
+    case target(center: CGPoint, radius: CGFloat, label: String, symbol: String, player: Int, solid: Bool)
 }
 
 // MARK: - Round results and snapshots
