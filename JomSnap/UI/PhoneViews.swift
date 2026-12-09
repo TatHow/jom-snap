@@ -137,6 +137,13 @@ struct HostPanel: View {
                     ForEach(CameraChoice.allCases) { Text($0.label).tag($0) }
                 }
                 Toggle("Mirror view", isOn: $engine.settings.mirrorView)
+                Picker("Camera rotation", selection: $engine.settings.cameraRotation) {
+                    Text("Auto").tag(-1)
+                    Text("0°").tag(0)
+                    Text("90°").tag(90)
+                    Text("180°").tag(180)
+                    Text("270°").tag(270)
+                }
                 Stepper("Rounds per match: \(engine.settings.roundsPerMatch)", value: $engine.settings.roundsPerMatch, in: 3...10)
                 VStack(alignment: .leading) {
                     Text("TV delay: \(engine.settings.tvDelay, specifier: "%.1f") s")

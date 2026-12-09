@@ -102,7 +102,6 @@ struct SetupOverlay: View {
                 HStack(alignment: .center) {
                     LogoView(size: 60 * scale)
                     Spacer()
-                    LightMeter(level: engine.lightLevel, scale: scale)
                 }
                 Text(engine.hint)
                     .font(Theme.font(28 * scale, .black))

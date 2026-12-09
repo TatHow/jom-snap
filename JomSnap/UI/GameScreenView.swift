@@ -24,10 +24,11 @@ struct GameCanvas: View {
 
     /// UI scale so text and panels fit whatever the screen shape is.
     private var scale: CGFloat { max(0.3, min(size.width / 1280, size.height / 720)) }
-    /// The 16:9 camera world, scaled to fill the screen (edges may be cropped).
+    /// The camera world in the camera image's own shape, scaled to fill the screen (edges may be cropped).
     private var world: CGSize {
-        let k = max(size.width / 16, size.height / 9)
-        return CGSize(width: 16 * k, height: 9 * k)
+        let a = max(0.2, engine.frameAspect)
+        let h = max(size.height, size.width / a)
+        return CGSize(width: h * a, height: h)
     }
     private var frozen: Bool { engine.phase == .snapshot || engine.phase == .reveal }
 
@@ -294,6 +295,6 @@ struct SnapshotCard: View {
                     .background(Color.black.opacity(0.5))
             }
         }
-        .aspectRatio(16.0 / 9.0, contentMode: .fit)
+        .aspectRatio(CGFloat(snapshot.image.width) / CGFloat(max(1, snapshot.image.height)), contentMode: .fit)
     }
 }

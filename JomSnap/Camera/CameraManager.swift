@@ -20,8 +20,12 @@ final class CameraManager: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
     /// Called on the video queue: frame image, poses, and a light level (0...1) every 15 frames.
     var onFrame: ((CGImage, [Pose], Double?) -> Void)?
 
-    func start(_ choice: CameraChoice, mirror: Bool) {
+    /// -1 = follow the device; otherwise a fixed rotation in degrees.
+    private var fixedRotation: CGFloat?
+
+    func start(_ choice: CameraChoice, mirror: Bool, rotation: Int) {
         sessionQueue.async {
+            self.fixedRotation = rotation >= 0 ? CGFloat(rotation) : nil
             self.configure(choice: choice, mirror: mirror)
             if !self.session.isRunning { self.session.startRunning() }
         }
@@ -90,7 +94,8 @@ final class CameraManager: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         }
     }
 
-    private func applyRotation(_ angle: CGFloat) {
+    private func applyRotation(_ auto: CGFloat) {
+        let angle = fixedRotation ?? auto
         guard let conn = output.connection(with: .video), conn.isVideoRotationAngleSupported(angle) else { return }
         conn.videoRotationAngle = angle
     }

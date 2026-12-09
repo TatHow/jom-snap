@@ -14,7 +14,16 @@ final class GameEngine: ObservableObject {
     static let shared = GameEngine()
 
     // Camera
-    @Published private(set) var liveFrame: CGImage?
+    @Published private(set) var liveFrame: CGImage? {
+        didSet {
+            if let f = liveFrame, f.height > 0 {
+                let a = CGFloat(f.width) / CGFloat(f.height)
+                if abs(a - frameAspect) > 0.01 { frameAspect = a }
+            }
+        }
+    }
+    /// Width / height of the camera image (16:9 normally, 9:16 when rotated a quarter turn).
+    @Published private(set) var frameAspect: CGFloat = 16.0 / 9.0
     @Published private(set) var lightLevel: Double = 1
     @Published private(set) var extraPeople = 0
 
@@ -39,7 +48,7 @@ final class GameEngine: ObservableObject {
     @Published var settings: GameSettings {
         didSet {
             settings.save()
-            if (oldValue.camera != settings.camera || oldValue.mirrorView != settings.mirrorView), cameraStarted { camera.start(settings.camera, mirror: settings.mirrorView) }
+            if (oldValue.camera != settings.camera || oldValue.mirrorView != settings.mirrorView || oldValue.cameraRotation != settings.cameraRotation), cameraStarted { camera.start(settings.camera, mirror: settings.mirrorView, rotation: settings.cameraRotation) }
         }
     }
 
@@ -111,7 +120,7 @@ final class GameEngine: ObservableObject {
 
     private func startCamera() {
         cameraStarted = true
-        camera.start(settings.camera, mirror: settings.mirrorView)
+        camera.start(settings.camera, mirror: settings.mirrorView, rotation: settings.cameraRotation)
     }
 
     // MARK: - Frames

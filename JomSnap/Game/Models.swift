@@ -198,12 +198,14 @@ enum CameraChoice: String, Codable, CaseIterable, Identifiable {
 struct GameSettings: Codable, Equatable {
     var camera: CameraChoice = .back
     var mirrorView = true
+    /// -1 = automatic, otherwise a fixed rotation in degrees (0, 90, 180, 270).
+    var cameraRotation = -1
     var announcer = true
     var upperBodyOnly = false
     var tvDelay: Double = 0.4
     var roundsPerMatch = 6
 
-    private static let key = "JomSnap.settings.v4"
+    private static let key = "JomSnap.settings.v5"
 
     static func load() -> GameSettings {
         guard let data = UserDefaults.standard.data(forKey: key),
