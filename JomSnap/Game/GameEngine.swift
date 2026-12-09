@@ -325,6 +325,9 @@ final class GameEngine: ObservableObject {
     @Published private(set) var menuHover: Int?
     @Published private(set) var menuHoverProgress: Double = 0
     @Published private(set) var menuOwner: Int?
+    /// Game picker, or the stage picker for Box Dodge.
+    @Published private(set) var showingStages = false
+    @Published private(set) var stage: BoxStage = .jellyPark
     private var menuHoverStart: Double = 0
     private var ownerActiveAt: Double = 0
     private var smoothCursor: CGPoint?
@@ -338,11 +341,49 @@ final class GameEngine: ObservableObject {
         menuHover = nil
         menuHoverProgress = 0
         smoothCursor = nil
+        showingStages = false
         banner = "Pick a game!"
         enter(.menu)
     }
 
+    func openStages() {
+        if phase != .menu { openMenu() }
+        showingStages = true
+        menuHover = nil
+        menuHoverProgress = 0
+        menuHoverStart = clock
+    }
+
+    func closeStages() {
+        showingStages = false
+        menuHover = nil
+        menuHoverProgress = 0
+    }
+
+    func pick(stage: BoxStage) {
+        self.stage = stage
+        startMatch(.boxDodge)
+    }
+
+    private var menuCount: Int { showingStages ? BoxStage.allCases.count : ModeKind.allCases.count }
+
+    private func pickTile(_ idx: Int) {
+        SoundFX.shared.good()
+        if showingStages {
+            pick(stage: BoxStage.allCases[idx])
+        } else if ModeKind.allCases[idx] == .boxDodge {
+            openStages()
+        } else {
+            startMatch(ModeKind.allCases[idx])
+        }
+    }
+
     private func updateMenu(_ now: Double) {
+        // T-pose on the stage screen goes back to the game list.
+        if showingStages, let host = activePlayers.first, fired(.tPose, host, hold: 1.0) {
+            closeStages()
+            return
+        }
         // One cursor: the first player to raise a hand controls the menu.
         if let o = menuOwner, let pose = players.first(where: { $0.id == o })?.pose, Gestures.activeWrist(pose) != nil {
             ownerActiveAt = now
@@ -364,15 +405,17 @@ final class GameEngine: ObservableObject {
         let c = CGPoint(x: prev.x + (target.x - prev.x) * 0.3, y: prev.y + (target.y - prev.y) * 0.3)
         smoothCursor = c
         menuCursor = c
-        let idx = MenuLayout.tileIndex(at: c)
+        let idx = MenuLayout.tileIndex(at: c, count: menuCount)
         if idx != menuHover {
             menuHover = idx
             menuHoverStart = now
         }
         menuHoverProgress = idx == nil ? 0 : min(1, (now - menuHoverStart) / 1.5)
         if menuHoverProgress >= 1, let idx {
-            SoundFX.shared.good()
-            startMatch(ModeKind.allCases[idx])
+            menuHover = nil
+            menuHoverProgress = 0
+            menuHoverStart = now
+            pickTile(idx)
         }
     }
 
@@ -390,6 +433,8 @@ final class GameEngine: ObservableObject {
     // MARK: - Match flow
 
     private(set) var lastKind: ModeKind = .boxDodge
+
+    var modeTitle: String { mode.kind == .boxDodge ? "\(mode.kind.title): \(stage.title)" : mode.kind.title }
 
     func startMatch(_ kind: ModeKind? = nil) {
         if let kind { lastKind = kind }
@@ -412,7 +457,7 @@ final class GameEngine: ObservableObject {
 
     private func startRound() {
         snapshot = nil
-        let ctx = RoundContext(round: round, roundsInMode: totalRounds, players: activePlayers, settings: settings)
+        let ctx = RoundContext(round: round, roundsInMode: totalRounds, players: activePlayers, settings: settings, stage: stage)
         mode.startRound(ctx)
         items = mode.items(phase: .telegraph, progress: 0)
         banner = mode.banner(phase: .telegraph)
@@ -473,7 +518,7 @@ final class GameEngine: ObservableObject {
             players[i].lastDelta = r.total
             results[id] = r
         }
-        let snap = Snapshot(image: image, items: items, poses: poses, results: results, title: "\(mode.kind.title) · Round \(round + 1)")
+        let snap = Snapshot(image: image, items: items, poses: poses, results: results, title: "\(modeTitle) · Round \(round + 1)")
         snapshot = snap
         snapshots.append(snap)
         if snapshots.count > 30 { snapshots.removeFirst() }

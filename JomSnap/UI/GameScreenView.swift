@@ -85,22 +85,8 @@ struct GameCanvas: View {
     }
 
     private var shapesLayer: some View {
-        ZStack(alignment: .topLeading) {
-            ForEach(Array(shapeItems.enumerated()), id: \.offset) { _, item in
-                switch item {
-                case let .box(r, solid, alpha):
-                    BoxView(solid: solid, alpha: alpha, durian: engine.settings.durianSkin, scale: scale)
-                        .frame(width: r.width * world.width, height: r.height * world.height)
-                        .position(x: r.midX * world.width, y: r.midY * world.height)
-                case let .target(center, radius, label, symbol, player, solid):
-                    TargetView(label: label, symbol: symbol, color: PlayerPalette.color(player), solid: solid,
-                               radius: radius * world.height, scale: scale, t: engine.elapsed)
-                        .position(x: center.x * world.width, y: center.y * world.height)
-                }
-            }
-        }
-        .frame(width: world.width, height: world.height)
-        .allowsHitTesting(false)
+        ShapesLayer(items: shapeItems, size: world, scale: scale, time: engine.elapsed + engine.phaseStart,
+                    frozen: engine.phase == .snapshot || engine.phase == .reveal)
     }
 
     private var overlayCanvas: some View {
@@ -176,7 +162,7 @@ struct GameCanvas: View {
                             .frame(width: 42 * scale, height: 42 * scale)
                             .background(Circle().fill(LinearGradient(colors: engine.mode.kind.colors, startPoint: .top, endPoint: .bottom)))
                         VStack(alignment: .leading, spacing: 0) {
-                            Text(engine.mode.kind.title).font(Theme.font(20 * scale, .black))
+                            Text(engine.modeTitle).font(Theme.font(20 * scale, .black))
                             Text("Round \(engine.round + 1) of \(engine.totalRounds)").font(Theme.font(15 * scale, .bold)).opacity(0.7)
                         }
                         .foregroundStyle(Theme.navy)
@@ -235,7 +221,8 @@ struct GameCanvas: View {
             case .menu:
                 MenuOverlay(engine: engine, scale: scale, size: size)
             case .modeIntro:
-                ModeIntroCard(kind: engine.mode.kind, scale: scale, elapsed: engine.elapsed)
+                ModeIntroCard(kind: engine.mode.kind, stage: engine.mode.kind == .boxDodge ? engine.stage : nil,
+                              scale: scale, elapsed: engine.elapsed)
             case .scoreboard:
                 ScoreboardOverlay(engine: engine, scale: scale, title: "Round \(engine.round + 1) of \(engine.totalRounds)")
             case .results:
@@ -250,53 +237,6 @@ struct GameCanvas: View {
 }
 
 // MARK: - Pieces
-
-struct BoxView: View {
-    let solid: Bool
-    let alpha: Double
-    let durian: Bool
-    let scale: CGFloat
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 10 * scale)
-        if !solid {
-            shape.fill(Color.white.opacity(0.12 * alpha))
-                .overlay(shape.stroke(Color.white.opacity(alpha), style: StrokeStyle(lineWidth: 4 * scale, dash: [14 * scale, 10 * scale])))
-        } else if durian {
-            shape.fill(Color(red: 0.47, green: 0.56, blue: 0.13).opacity(0.9))
-                .overlay(DurianSpikes().fill(Color(red: 0.3, green: 0.36, blue: 0.05).opacity(0.9)).clipShape(shape))
-                .overlay(shape.stroke(Color(red: 0.95, green: 0.85, blue: 0.3), lineWidth: 4 * scale))
-        } else {
-            shape.fill(LinearGradient(colors: [Color(red: 1, green: 0.3, blue: 0.35).opacity(0.85),
-                                              Color(red: 1, green: 0.55, blue: 0.1).opacity(0.8)],
-                                      startPoint: .topLeading, endPoint: .bottomTrailing))
-                .overlay(shape.stroke(Color.white, lineWidth: 4 * scale))
-                .shadow(color: .black.opacity(0.4), radius: 6 * scale)
-        }
-    }
-}
-
-struct DurianSpikes: Shape {
-    func path(in r: CGRect) -> Path {
-        var p = Path()
-        let step: CGFloat = 26
-        var y = r.minY + step / 2
-        var row = 0
-        while y < r.maxY - 6 {
-            var x = r.minX + (row % 2 == 0 ? step / 2 : step)
-            while x < r.maxX - 6 {
-                p.move(to: CGPoint(x: x, y: y - 8))
-                p.addLine(to: CGPoint(x: x + 7, y: y + 6))
-                p.addLine(to: CGPoint(x: x - 7, y: y + 6))
-                p.closeSubpath()
-                x += step
-            }
-            y += step
-            row += 1
-        }
-        return p
-    }
-}
 
 struct AvatarView: View {
     let player: Player
@@ -328,8 +268,8 @@ struct SnapshotCard: View {
             ZStack(alignment: .bottomLeading) {
                 Image(decorative: snapshot.image, scale: 1).resizable().aspectRatio(contentMode: .fill)
                     .frame(width: g.size.width, height: g.size.height).clipped()
+                ShapesLayer(items: snapshot.items, size: g.size, scale: g.size.height / 720, time: 0, frozen: true)
                 Canvas { ctx, sz in
-                    SceneDrawer.drawItems(snapshot.items, in: &ctx, size: sz, durian: settings.durianSkin)
                     for (id, pose) in snapshot.poses {
                         SceneDrawer.drawSkeleton(pose, color: PlayerPalette.color(id), lineWidth: max(1.5, sz.height / 240), in: &ctx, size: sz)
                         if let r = snapshot.results[id] {

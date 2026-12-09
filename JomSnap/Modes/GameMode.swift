@@ -51,13 +51,13 @@ enum ModeKind: String, CaseIterable, Identifiable {
 /// Where the game tiles sit, in normalized screen coordinates. Big targets: each tile is well over a sixth of the screen.
 enum MenuLayout {
     static func rect(_ i: Int, count: Int = ModeKind.allCases.count) -> CGRect {
-        let margin: CGFloat = 0.06, gap: CGFloat = 0.04
+        let margin: CGFloat = count > 2 ? 0.04 : 0.06, gap: CGFloat = count > 2 ? 0.025 : 0.04
         let w = (1 - 2 * margin - gap * CGFloat(count - 1)) / CGFloat(count)
         return CGRect(x: margin + CGFloat(i) * (w + gap), y: 0.28, width: w, height: 0.58)
     }
 
-    static func tileIndex(at p: CGPoint) -> Int? {
-        ModeKind.allCases.indices.first { rect($0).contains(p) }
+    static func tileIndex(at p: CGPoint, count: Int = ModeKind.allCases.count) -> Int? {
+        (0..<count).first { rect($0, count: count).contains(p) }
     }
 }
 
@@ -70,6 +70,7 @@ struct RoundContext {
     let roundsInMode: Int
     let players: [Player]
     let settings: GameSettings
+    var stage: BoxStage = .jellyPark
 
     var poses: [Pose] { players.compactMap(\.pose) }
 
@@ -115,74 +116,148 @@ func clamp(_ v: CGFloat, _ lo: CGFloat, _ hi: CGFloat) -> CGFloat { min(hi, max(
 
 // MARK: - Box Dodge
 
+// MARK: - Box Dodge stages
+
+enum BoxTheme: String, Codable {
+    case jelly, fruit, gift, robot
+}
+
+struct BoxLook {
+    let theme: BoxTheme
+    let variant: Int
+}
+
+enum BoxStage: Int, CaseIterable, Identifiable {
+    case jellyPark, fruitStall, giftFactory, robotLab
+
+    var id: Int { rawValue }
+
+    var title: String {
+        switch self {
+        case .jellyPark: return "Jelly Park"
+        case .fruitStall: return "Fruit Stall"
+        case .giftFactory: return "Gift Factory"
+        case .robotLab: return "Robot Lab"
+        }
+    }
+
+    var blurb: String {
+        switch self {
+        case .jellyPark: return "Wobbly jellies slide side to side"
+        case .fruitStall: return "Durians and friends roll faster"
+        case .giftFactory: return "Presents bounce all over!"
+        case .robotLab: return "Speedy bots everywhere!"
+        }
+    }
+
+    var stars: Int { rawValue + 1 }
+    var theme: BoxTheme { [BoxTheme.jelly, .fruit, .gift, .robot][rawValue] }
+
+    var colors: [Color] {
+        switch self {
+        case .jellyPark: return [Color(red: 1.0, green: 0.55, blue: 0.75), Color(red: 0.6, green: 0.45, blue: 1.0)]
+        case .fruitStall: return [Color(red: 0.6, green: 0.85, blue: 0.2), Color(red: 0.95, green: 0.6, blue: 0.1)]
+        case .giftFactory: return [Color(red: 1.0, green: 0.35, blue: 0.35), Color(red: 0.25, green: 0.5, blue: 1.0)]
+        case .robotLab: return [Color(red: 0.3, green: 0.85, blue: 1.0), Color(red: 0.25, green: 0.3, blue: 0.6)]
+        }
+    }
+
+    /// Boxes on screen in a given round (0-based).
+    func boxCount(round r: Int) -> Int {
+        switch self {
+        case .jellyPark: return min(1 + r / 3, 2)
+        case .fruitStall: return min(1 + r / 2, 3)
+        case .giftFactory: return min(2 + r / 3, 3)
+        case .robotLab: return min(2 + r / 2, 4)
+        }
+    }
+
+    var speed: ClosedRange<CGFloat> {
+        switch self {
+        case .jellyPark: return 0.06...0.09
+        case .fruitStall: return 0.08...0.12
+        case .giftFactory: return 0.08...0.13
+        case .robotLab: return 0.1...0.16
+        }
+    }
+
+    /// Whether boxes also move up and down (bouncing diagonally).
+    var diagonal: Bool { self == .giftFactory || self == .robotLab }
+}
+
 final class BoxDodgeMode: GameMode {
     let kind = ModeKind.boxDodge
-    private(set) var telegraphDuration = 2.0
+    private(set) var telegraphDuration = 2.6
     private(set) var liveDuration = 4.0
     var needsOutlines: Bool { true }
+    private(set) var stage: BoxStage = .jellyPark
 
-    private struct MovingBox { var start: CGRect; var vx: CGFloat }
+    private struct MovingBox { var origin: CGRect; var vx: CGFloat; var vy: CGFloat; var look: BoxLook }
     private var boxes: [MovingBox] = []
+    private var xRange: ClosedRange<CGFloat> = 0.03...0.97
+    private var yRange: ClosedRange<CGFloat> = 0.1...0.95
 
     func startRound(_ ctx: RoundContext) {
-        // Kid-friendly: few small boxes, long warnings, and a slow ramp.
+        // Kid-friendly: boxes move from the start, but slowly, with a long warning where you can watch them move.
+        stage = ctx.stage
         let r = ctx.round
-        telegraphDuration = max(1.8, 2.8 - Double(r) * 0.1) + ctx.settings.tvDelay
-        liveDuration = max(3.5, 5.0 - Double(r) * 0.15)
-        let count = min(1 + r / 2, 4)
+        telegraphDuration = max(2.0, 2.8 - Double(r) * 0.08) + ctx.settings.tvDelay
+        liveDuration = max(3.2, 4.2 - Double(r) * 0.1)
         let headY = ctx.avgHeadY, footY = ctx.avgFootY, h = ctx.avgHeight
-        let top = clamp(headY - h * 0.08, 0.04, 0.6)
-        let bottom = clamp(ctx.settings.upperBodyOnly ? headY + h * 0.5 : footY, top + 0.2, 0.98)
-        var finals: [CGRect] = []
-        for i in 0..<count {
-            var placed: CGRect?
+        let top = clamp(headY - h * 0.1, 0.04, 0.6)
+        let bottom = clamp(ctx.settings.upperBodyOnly ? headY + h * 0.55 : footY + 0.02, top + 0.25, 0.98)
+        xRange = 0.03...0.97
+        yRange = top...bottom
+        let speedUp = 1 + CGFloat(r) * 0.04
+        var placed: [CGRect] = []
+        boxes = []
+        for i in 0..<stage.boxCount(round: r) {
+            let w = CGFloat.random(in: 0.09...0.13), hh = CGFloat.random(in: 0.13...0.19)
+            var rect = CGRect(x: 0.5, y: top, width: w, height: hh)
             for _ in 0..<12 {
-                var candidate: CGRect
-                if r >= 3 && i == 0 && Int.random(in: 0..<3) == 0 {
-                    // A small head-height box to duck under.
-                    let w = CGFloat.random(in: 0.13...0.18)
-                    let hh = clamp(headY + h * 0.06, 0.12, 0.45) - 0.02
-                    candidate = CGRect(x: CGFloat.random(in: 0.05...(0.95 - w)), y: 0.02, width: w, height: max(0.1, hh))
-                } else {
-                    let w = CGFloat.random(in: 0.08...0.12)
-                    let hh = CGFloat.random(in: 0.12...0.18)
-                    let y = CGFloat.random(in: top...max(top, bottom - hh))
-                    candidate = CGRect(x: CGFloat.random(in: 0.04...(0.96 - w)), y: y, width: w, height: hh)
-                }
-                if !finals.contains(where: { $0.insetBy(dx: -0.04, dy: -0.04).intersects(candidate) }) {
-                    placed = candidate
-                    break
-                }
+                rect.origin = CGPoint(x: CGFloat.random(in: 0.03...(0.97 - w)), y: CGFloat.random(in: top...max(top, bottom - hh)))
+                if !placed.contains(where: { $0.insetBy(dx: -0.05, dy: -0.05).intersects(rect) }) { break }
             }
-            if let placed { finals.append(placed) }
+            placed.append(rect)
+            let v = CGFloat.random(in: stage.speed) * speedUp * (Bool.random() ? 1 : -1)
+            let vy = stage.diagonal ? CGFloat.random(in: stage.speed) * 0.6 * (Bool.random() ? 1 : -1) : 0
+            boxes.append(MovingBox(origin: rect, vx: v, vy: vy, look: BoxLook(theme: stage.theme, variant: i + Int.random(in: 0..<4))))
         }
-        boxes = finals.map { f in
-            var vx: CGFloat = 0
-            if r >= 4 && Bool.random() {
-                vx = CGFloat.random(in: 0.02...0.05) * (Bool.random() ? 1 : -1)
-            }
-            let start = f.offsetBy(dx: -vx * CGFloat(liveDuration), dy: 0)
-            return MovingBox(start: start, vx: vx)
-        }
+    }
+
+    /// Bounces a coordinate back and forth inside lo...hi.
+    private func reflect(_ v: CGFloat, _ lo: CGFloat, _ hi: CGFloat) -> CGFloat {
+        let span = hi - lo
+        guard span > 0 else { return lo }
+        var m = (v - lo).truncatingRemainder(dividingBy: 2 * span)
+        if m < 0 { m += 2 * span }
+        return lo + (m <= span ? m : 2 * span - m)
     }
 
     private func rect(_ b: MovingBox, t: Double) -> CGRect {
-        b.start.offsetBy(dx: b.vx * CGFloat(t), dy: 0)
+        let w = b.origin.width, h = b.origin.height
+        let x = reflect(b.origin.minX + b.vx * CGFloat(t), xRange.lowerBound, xRange.upperBound - w)
+        let y = reflect(b.origin.minY + b.vy * CGFloat(t), yRange.lowerBound, max(yRange.lowerBound, yRange.upperBound - h))
+        return CGRect(x: x, y: y, width: w, height: h)
     }
+
+    private var endTime: Double { telegraphDuration + liveDuration }
 
     func items(phase: RoundPhase, progress: Double) -> [DrawItem] {
         switch phase {
         case .telegraph:
-            return boxes.map { .box($0.start, solid: false, alpha: 0.3 + 0.7 * progress) }
+            let t = progress * telegraphDuration
+            return boxes.map { .box(rect($0, t: t), solid: false, alpha: 0.35 + 0.65 * progress, look: $0.look) }
         case .live:
-            return boxes.map { .box(rect($0, t: progress * liveDuration), solid: true, alpha: 1) }
+            let t = telegraphDuration + progress * liveDuration
+            return boxes.map { .box(rect($0, t: t), solid: true, alpha: 1, look: $0.look) }
         case .frozen:
-            return boxes.map { .box(rect($0, t: liveDuration), solid: true, alpha: 1) }
+            return boxes.map { .box(rect($0, t: endTime), solid: true, alpha: 1, look: $0.look) }
         }
     }
 
     func judge(poses: [Int: Pose], outlines: [Int: [CGPoint]], players: [Player], settings: GameSettings) -> [Int: RoundResult] {
-        let finals = boxes.map { rect($0, t: liveDuration) }
+        let finals = boxes.map { rect($0, t: endTime) }
         let parts = BodyPart.scored(upperBodyOnly: settings.upperBodyOnly)
         var out: [Int: RoundResult] = [:]
         for p in players {
@@ -239,7 +314,7 @@ final class BoxDodgeMode: GameMode {
 
     func banner(phase: RoundPhase) -> String {
         switch phase {
-        case .telegraph: return "Boxes incoming..."
+        case .telegraph: return "Watch them move..."
         case .live: return "DODGE!"
         case .frozen: return "SNAP!"
         }

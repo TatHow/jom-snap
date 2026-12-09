@@ -16,7 +16,7 @@ and every round ends in a snapshot that scores where each body is.
 - **Touch Zones**: bubbles appear around each player; put the named body part (hand, head, foot, knee) inside.
 - **Game menu** driven by gestures: raise a hand to point, hold still for 1.5 s to pick (tap fallback on the phone).
 - Gestures: hands on head (pause), T-pose (skip), both hands up (resume / game menu).
-- Snapshot gallery with Save to Photos and Share, optional durian box skin, back / ultra wide / front camera.
+- Snapshot gallery with Save to Photos and Share, back / ultra wide / front camera.
 
 ## Building
 

@@ -15,17 +15,33 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Newest Xcode / iOS SDK on GitHub's runners (needed for new devices like iPhone Duo).
+          - flavor: latest
+            runner: macos-26
+            suffix: ""
+          # Older toolchain, the same one v1.0 was built with, as a fallback for sideloading tools.
+          - flavor: xcode16
+            runner: macos-15
+            suffix: "-xcode16"
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
 
-      - name: Select newest Xcode (latest iOS SDK, needed for iPhone Duo screens)
+      - name: Select Xcode
         run: |
           ls -d /Applications/Xcode*.app || true
-          NEWEST=$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -1)
-          echo "Using $NEWEST"
-          sudo xcode-select -s "$NEWEST/Contents/Developer"
+          if [ "${{ matrix.flavor }}" = "latest" ]; then
+            PICK=$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -1)
+          else
+            PICK=$(ls -d /Applications/Xcode_16*.app | grep -v -i beta | sort -V | tail -1)
+          fi
+          echo "Using $PICK"
+          sudo xcode-select -s "$PICK/Contents/Developer"
           xcodebuild -version
           xcodebuild -showsdks | grep -i iphoneos
 
@@ -33,7 +49,7 @@ jobs:
         timeout-minutes: 5
         run: |
           curl -fsSL -o /tmp/xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip
-          unzip -q /tmp/xcodegen.zip -d /tmp/xcodegen && ls -R /tmp/xcodegen | head -20
+          unzip -q /tmp/xcodegen.zip -d /tmp/xcodegen
           echo "/tmp/xcodegen/xcodegen/bin" >> "$GITHUB_PATH"
 
       - name: Generate Xcode project
@@ -50,39 +66,56 @@ jobs:
             -destination 'generic/platform=iOS' \
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
-            build | tee build.log | grep -E "error:|warning: unre|BUILD (SUCCEEDED|FAILED)" || true
+            build | tee build.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
           test -d build/Build/Products/Release-iphoneos/JomSnap.app
 
       - name: Show compile errors
         if: failure()
         run: grep -E "error:" -A3 build.log | head -200 || true
 
-      - name: Package IPA
+      - name: Package IPA (ad-hoc signed so every sideloading tool can load it)
         run: |
-          VERSION=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" build/Build/Products/Release-iphoneos/JomSnap.app/Info.plist)
+          APP=build/Build/Products/Release-iphoneos/JomSnap.app
+          VERSION=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$APP/Info.plist")
+          codesign --force --sign - --timestamp=none "$APP"
+          codesign -dv "$APP" 2>&1 | head -5
           mkdir -p out/Payload
-          cp -R build/Build/Products/Release-iphoneos/JomSnap.app out/Payload/
-          (cd out && zip -qry "JomSnap-v${VERSION}-unsigned.ipa" Payload)
-          echo "IPA_NAME=JomSnap-v${VERSION}-unsigned.ipa" >> "$GITHUB_ENV"
+          cp -R "$APP" out/Payload/
+          NAME="JomSnap-v${VERSION}${{ matrix.suffix }}.ipa"
+          (cd out && zip -qry "$NAME" Payload)
+          echo "IPA_NAME=$NAME" >> "$GITHUB_ENV"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           ls -la out
 
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.IPA_NAME }}
+          name: ipa-${{ matrix.flavor }}
           path: out/${{ env.IPA_NAME }}
           if-no-files-found: error
 
+  release:
+    needs: build
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
       - name: Publish GitHub Release
-        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v$(echo "$IPA_NAME" | sed -E 's/JomSnap-v(.*)-unsigned.ipa/\1/')"
-          NOTES="Unsigned IPA for sideloading. Sideloadly, AltStore or SideStore re-sign it with your Apple ID. Built from ${GITHUB_SHA::7}."
+          ls -la dist
+          MAIN=$(ls dist/*.ipa | grep -v xcode16 | head -1)
+          VERSION=$(basename "$MAIN" .ipa | sed -E 's/JomSnap-v//')
+          TAG="v${VERSION}"
+          NOTES="IPA for sideloading (ad-hoc signed; Sideloadly, AltStore, SideStore or LiveContainer re-sign it with your Apple ID). If the main IPA won't open in your sideloading tool, try the -xcode16 one. Built from ${GITHUB_SHA::7}."
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "out/${IPA_NAME}" --clobber
+            gh release upload "$TAG" dist/*.ipa --clobber
             gh release edit "$TAG" --notes "$NOTES"
           else
-            gh release create "$TAG" "out/${IPA_NAME}" --target "$GITHUB_SHA" --title "Jom Snap! $TAG" --notes "$NOTES"
+            gh release create "$TAG" dist/*.ipa --target "$GITHUB_SHA" --title "Jom Snap! $TAG" --notes "$NOTES"
           fi

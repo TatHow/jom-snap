@@ -8,20 +8,30 @@ struct PhoneRootView: View {
     var body: some View {
         Group {
             if engine.tvConnected {
-                HStack(spacing: 0) {
-                    VStack(spacing: 10) {
-                        Label("Showing on TV", systemImage: "tv.fill")
-                            .font(.headline)
-                            .foregroundStyle(.white)
-                        GameScreenView(engine: engine, isTV: false)
-                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                // The TV shows the game. Keep the phone dark (saves battery and heat); tap to show host controls.
+                ZStack {
+                    Color.black.ignoresSafeArea()
+                    if showPanel {
+                        NavigationStack {
+                            HostPanel(engine: engine)
+                                .toolbar {
+                                    ToolbarItem(placement: .confirmationAction) { Button("Hide") { showPanel = false } }
+                                }
+                        }
+                        .preferredColorScheme(.dark)
+                    } else {
+                        VStack(spacing: 8) {
+                            Image(systemName: "tv").font(.system(size: 28))
+                            Text("Playing on TV · tap for controls").font(.footnote)
+                        }
+                        .foregroundStyle(Color.white.opacity(0.18))
                     }
-                    .padding(12)
-                    .frame(maxWidth: .infinity)
-                    NavigationStack { HostPanel(engine: engine) }
-                        .frame(width: 340)
                 }
-                .background(Color.black.ignoresSafeArea())
+                .contentShape(Rectangle())
+                .onTapGesture { if !showPanel { showPanel = true } }
+                .onAppear { ScreenDimmer.dim() }
+                .onDisappear { ScreenDimmer.restore() }
+                .onChange(of: showPanel) { _, shown in shown ? ScreenDimmer.restore() : ScreenDimmer.dim() }
             } else {
                 ZStack(alignment: .topTrailing) {
                     GameScreenView(engine: engine, isTV: false)
@@ -51,6 +61,28 @@ struct PhoneRootView: View {
     }
 }
 
+/// Turns the phone's brightness down while the TV is showing the game, and back up afterwards.
+enum ScreenDimmer {
+    private static var saved: CGFloat?
+
+    static func dim() {
+        guard saved == nil, let screen = phoneScreen else { return }
+        saved = screen.brightness
+        screen.brightness = 0.02
+    }
+
+    static func restore() {
+        guard let b = saved, let screen = phoneScreen else { return }
+        screen.brightness = b
+        saved = nil
+    }
+
+    private static var phoneScreen: UIScreen? {
+        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.session.role == .windowApplication }?.screen
+    }
+}
+
 /// Tap controls for the host: a fallback for setup and accessibility.
 struct HostPanel: View {
     @ObservedObject var engine: GameEngine
@@ -64,7 +96,14 @@ struct HostPanel: View {
                     Button("Start with \(engine.players.count) player\(engine.players.count == 1 ? "" : "s")") { engine.lockPlayers() }
                         .disabled(engine.players.isEmpty)
                 case .menu:
-                    ForEach(ModeKind.allCases) { kind in
+                    ForEach(BoxStage.allCases) { stage in
+                        Button {
+                            engine.pick(stage: stage)
+                        } label: {
+                            Label("Box Dodge: \(stage.title) " + String(repeating: "★", count: stage.stars), systemImage: ModeKind.boxDodge.symbol)
+                        }
+                    }
+                    ForEach(ModeKind.allCases.filter { $0 != .boxDodge }) { kind in
                         Button {
                             engine.startMatch(kind)
                         } label: {
@@ -104,7 +143,6 @@ struct HostPanel: View {
                     Slider(value: $engine.settings.tvDelay, in: 0...1.5, step: 0.1)
                 }
                 Toggle("Upper body only (small rooms)", isOn: $engine.settings.upperBodyOnly)
-                Toggle("Durian boxes", isOn: $engine.settings.durianSkin)
                 Toggle("Announcer voice", isOn: $engine.settings.announcer)
             }
 

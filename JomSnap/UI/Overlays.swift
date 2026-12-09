@@ -192,20 +192,39 @@ struct MenuOverlay: View {
         ZStack(alignment: .topLeading) {
             Theme.sky.opacity(0.55).allowsHitTesting(false)
             VStack(spacing: 8 * scale) {
-                PillBanner(text: "Pick a game!", size: 46 * scale)
-                Text("Raise a hand to point · hold still to pick")
+                PillBanner(text: engine.showingStages ? "Box Dodge: pick a stage!" : "Pick a game!", size: 46 * scale)
+                Text(engine.showingStages ? "Point and hold to pick · T-pose to go back" : "Raise a hand to point · hold still to pick")
                     .font(Theme.font(22 * scale, .heavy)).foregroundStyle(.white).outlined(Theme.navy.opacity(0.5))
             }
             .frame(width: size.width)
             .padding(.top, size.height * 0.06)
 
-            ForEach(Array(ModeKind.allCases.enumerated()), id: \.element) { i, kind in
-                let r = MenuLayout.rect(i)
-                let hovered = engine.menuHover == i
-                GameTile(kind: kind, scale: scale, hovered: hovered, progress: hovered ? engine.menuHoverProgress : 0)
-                    .frame(width: r.width * size.width, height: r.height * size.height)
-                    .position(x: r.midX * size.width, y: r.midY * size.height)
-                    .onTapGesture { engine.startMatch(kind) }
+            if engine.showingStages {
+                ForEach(Array(BoxStage.allCases.enumerated()), id: \.element) { i, stage in
+                    let r = MenuLayout.rect(i, count: BoxStage.allCases.count)
+                    let hovered = engine.menuHover == i
+                    StageTile(stage: stage, scale: scale, hovered: hovered, progress: hovered ? engine.menuHoverProgress : 0, time: engine.clock)
+                        .frame(width: r.width * size.width, height: r.height * size.height)
+                        .position(x: r.midX * size.width, y: r.midY * size.height)
+                        .onTapGesture { engine.pick(stage: stage) }
+                }
+                Text("◀ Back")
+                    .font(Theme.font(22 * scale, .black)).foregroundStyle(Theme.navy)
+                    .padding(.horizontal, 18 * scale).padding(.vertical, 8 * scale)
+                    .partyCard(radius: 22 * scale, scale: scale * 0.6)
+                    .position(x: 90 * scale, y: size.height - 40 * scale)
+                    .onTapGesture { engine.closeStages() }
+            } else {
+                ForEach(Array(ModeKind.allCases.enumerated()), id: \.element) { i, kind in
+                    let r = MenuLayout.rect(i)
+                    let hovered = engine.menuHover == i
+                    GameTile(kind: kind, scale: scale, hovered: hovered, progress: hovered ? engine.menuHoverProgress : 0)
+                        .frame(width: r.width * size.width, height: r.height * size.height)
+                        .position(x: r.midX * size.width, y: r.midY * size.height)
+                        .onTapGesture {
+                            if kind == .boxDodge { engine.openStages() } else { engine.startMatch(kind) }
+                        }
+                }
             }
 
             if let c = engine.menuCursor {
@@ -221,6 +240,49 @@ struct MenuOverlay: View {
         }
         .frame(width: size.width, height: size.height)
         .animation(Theme.bounce, value: engine.menuHover)
+        .animation(Theme.bounce, value: engine.showingStages)
+    }
+}
+
+struct StageTile: View {
+    let stage: BoxStage
+    let scale: CGFloat
+    let hovered: Bool
+    let progress: Double
+    let time: Double
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 34 * scale)
+        VStack(spacing: 10 * scale) {
+            Text("Stage \(stage.rawValue + 1)")
+                .font(Theme.font(20 * scale, .black)).foregroundStyle(Theme.navy)
+                .padding(.horizontal, 14 * scale).padding(.vertical, 4 * scale)
+                .background(Capsule().fill(Color.white))
+            HStack(spacing: 8 * scale) {
+                ForEach(0..<2, id: \.self) { i in
+                    BoxCharacter(look: BoxLook(theme: stage.theme, variant: i), solid: true, time: time)
+                        .frame(width: 70 * scale, height: 80 * scale)
+                        .offset(y: CGFloat(sin(time * 3 + Double(i) * 1.7)) * 8 * scale)
+                }
+            }
+            .padding(.top, 26 * scale)
+            Text(stage.title)
+                .font(Theme.font(32 * scale, .black)).foregroundStyle(.white)
+                .outlined(Theme.navy.opacity(0.45), width: 2 * scale)
+            Text(String(repeating: "★", count: stage.stars) + String(repeating: "☆", count: 4 - stage.stars))
+                .font(Theme.font(26 * scale, .black)).foregroundStyle(Theme.sun)
+                .outlined(Theme.navy.opacity(0.4), width: 1)
+            Text(stage.blurb)
+                .font(Theme.font(17 * scale, .bold)).foregroundStyle(.white.opacity(0.95))
+                .multilineTextAlignment(.center).padding(.horizontal, 12 * scale)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(shape.fill(LinearGradient(colors: stage.colors, startPoint: .top, endPoint: .bottom)))
+        .overlay(shape.stroke(Color.white, lineWidth: 7 * scale))
+        .overlay(shape.trim(from: 0, to: progress).stroke(Theme.sun, style: StrokeStyle(lineWidth: 14 * scale, lineCap: .round)))
+        .shadow(color: Theme.navy.opacity(0.45), radius: 0, x: 0, y: 9 * scale)
+        .scaleEffect(hovered ? 1.06 : 1)
+        .rotationEffect(.degrees(hovered ? -1.5 : 0))
     }
 }
 
@@ -260,6 +322,7 @@ struct GameTile: View {
 
 struct ModeIntroCard: View {
     let kind: ModeKind
+    let stage: BoxStage?
     let scale: CGFloat
     let elapsed: Double
 
@@ -273,6 +336,15 @@ struct ModeIntroCard: View {
                     .overlay(Circle().stroke(Color.white, lineWidth: 8 * scale)))
                 .rotationEffect(.degrees(sin(elapsed * 4) * 6))
             PillBanner(text: kind.title, size: 64 * scale, fill: LinearGradient(colors: kind.colors, startPoint: .leading, endPoint: .trailing))
+            if let stage {
+                HStack(spacing: 10 * scale) {
+                    Text(stage.title).font(Theme.font(30 * scale, .black))
+                    Text(String(repeating: "★", count: stage.stars)).font(Theme.font(26 * scale, .black)).foregroundStyle(Theme.sun)
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 20 * scale).padding(.vertical, 6 * scale)
+                .background(Capsule().fill(LinearGradient(colors: stage.colors, startPoint: .leading, endPoint: .trailing)))
+            }
             Text(kind.howTo)
                 .font(Theme.font(28 * scale, .heavy))
                 .foregroundStyle(Theme.navy)
