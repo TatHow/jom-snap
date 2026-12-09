@@ -1,9 +1,7 @@
 name: Build IPA
 
+# Builds only when started by hand (Actions tab > Build IPA > Run workflow).
 on:
-  push:
-    branches: [main]
-    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
@@ -96,7 +94,6 @@ jobs:
 
   release:
     needs: build
-    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

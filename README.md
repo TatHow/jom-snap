@@ -21,7 +21,7 @@ and every round ends in a snapshot that scores where each body is.
 ## Building
 
 GitHub Actions (`.github/workflows/build-ipa.yml`) generates the Xcode project with XcodeGen and
-builds an **unsigned** `.ipa` on every push to `main` and attaches it to the GitHub Release for the
+builds the `.ipa` when started by hand (Actions → Build IPA → Run workflow) and attaches it to the GitHub Release for the
 current version (see Releases).
 
 ## Sideloading
