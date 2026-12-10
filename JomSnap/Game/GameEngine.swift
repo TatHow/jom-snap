@@ -1,6 +1,7 @@
 import SwiftUI
 import AVFoundation
 import Photos
+import Vision
 
 enum Phase: Equatable {
     case needsCamera, setup, menu, modeIntro, telegraph, live, snapshot, reveal, scoreboard, results
@@ -149,6 +150,10 @@ final class GameEngine: ObservableObject {
             tracker.prune(now: now, maxAge: 1.5)
             let ids = Set(tracker.tracks.keys)
             list.removeAll { !ids.contains($0.id) }
+            // A slot number can be reused by a different person, so forget face data for slots that left.
+            for id in Set(setupPrints.keys).subtracting(ids) { setupPrints[id] = nil; guestPrints[id] = nil }
+            manualProfiles.formIntersection(ids)
+            settledProfiles.formIntersection(ids)
             for id in ids.sorted() where !list.contains(where: { $0.id == id }) {
                 list.append(Player(id: id))
             }
@@ -278,7 +283,10 @@ final class GameEngine: ObservableObject {
                 SoundFX.shared.good()
             }
         }
-        if now - lastFaceScan > 0.35 && players.contains(where: { $0.avatarQuality < 1 }) { scanFaces(now) }
+        let needsPrints = !ProfileStore.shared.profiles.isEmpty && players.contains {
+            !manualProfiles.contains($0.id) && !settledProfiles.contains($0.id) && (setupPrints[$0.id]?.count ?? 0) < 8
+        }
+        if now - lastFaceScan > 0.35 && (needsPrints || players.contains(where: { $0.avatarQuality < 1 })) { scanFaces(now) }
         if !photoBusy && photoCount < 5 && !players.isEmpty && now - lastPhotoAt > 3.0
             && players.contains(where: { $0.avatarQuality < 1.3 }) {
             takePortraitPhoto(now)
@@ -303,6 +311,8 @@ final class GameEngine: ObservableObject {
             hint = "Too many people! Only 4 can play. Extra players, please step out."
         } else if !settings.upperBodyOnly && players.contains(where: { $0.pose != nil && !($0.pose?.hasFeet ?? false) }) {
             hint = "Step back until your whole body, feet included, fits on screen."
+        } else if !ProfileStore.shared.profiles.isEmpty && players.contains(where: { $0.profileID == nil && $0.pose != nil }) {
+            hint = "Look at the camera so we can find your profile, then raise both hands! (Or pick it on the phone.)"
         } else {
             hint = "Raise both hands to lock in!"
         }
@@ -374,31 +384,74 @@ final class GameEngine: ObservableObject {
     }
 
     // MARK: - Profiles and face recognition
+    //
+    // Faces are only used during setup, to match the people in frame to the profiles created ahead of time.
+    // When the match starts, each player's profile is locked and the game follows bodies only.
 
-    /// Latest face print of each player without a profile, so a guest can be saved as a profile later.
+    /// Face prints collected for each player during setup (newest last).
+    private var setupPrints: [Int: [VNFeaturePrintObservation]] = [:]
+    /// Same prints archived, so a guest can be saved as a profile later.
     private(set) var guestPrints: [Int: [Data]] = [:]
-    private var verifying = false
+    /// Players whose profile the host picked by hand on the phone; never changed automatically.
+    @Published private(set) var manualProfiles: Set<Int> = []
+    /// Players whose match has held steady for long enough to stop re-checking.
+    private var settledProfiles: Set<Int> = []
+    private var greeted: Set<UUID> = []
 
-    /// Applies faces found in a frame: recognizes saved profiles, otherwise keeps the sharpest guest portrait.
+    /// Applies faces found during setup: keeps the sharpest guest portrait and collects prints for matching.
     private func apply(_ finds: [VisionJobs.FaceFind], bonus: Float) {
-        let store = ProfileStore.shared
+        guard phase == .setup else { return }
         for f in finds {
             guard let i = players.firstIndex(where: { $0.id == f.playerID }) else { continue }
-            if players[i].profileID == nil, let print = f.print {
-                let taken = Set(players.compactMap(\.profileID))
-                if let m = store.match(print: print, excluding: taken) {
-                    assign(m.profile, to: i)
-                    if m.distance < ProfileStore.matchThreshold * 0.75 { store.learn(m.profile.id, print: print) }
-                    continue
-                }
+            if let data = f.print, let obs = VisionJobs.unarchivePrint(data) {
+                setupPrints[f.playerID, default: []].append(obs)
+                if setupPrints[f.playerID]!.count > 8 { setupPrints[f.playerID]!.removeFirst() }
                 var list = guestPrints[f.playerID] ?? []
-                list.append(print)
+                list.append(data)
                 guestPrints[f.playerID] = Array(list.suffix(4))
             }
             let q = f.quality + bonus
             if players[i].profileID == nil, q > players[i].avatarQuality {
                 players[i].avatar = f.avatar
                 players[i].avatarQuality = q
+            }
+        }
+        matchProfiles()
+    }
+
+    /// Pairs the people in frame with saved profiles: the closest pairs overall win, each profile used once.
+    /// Needs a few prints per person (votes) before it commits, then settles so it stops flickering.
+    private func matchProfiles() {
+        let store = ProfileStore.shared
+        guard !store.profiles.isEmpty else { return }
+        let fixed = manualProfiles.union(settledProfiles)
+        let taken = Set(players.filter { fixed.contains($0.id) }.compactMap(\.profileID))
+        let open = players.filter { !fixed.contains($0.id) && (setupPrints[$0.id]?.count ?? 0) >= 3 }
+        guard !open.isEmpty else { return }
+
+        var pairs: [(cost: Float, player: Int, profile: Profile)] = []
+        for p in open {
+            let prints = setupPrints[p.id] ?? []
+            for prof in store.profiles where !taken.contains(prof.id) {
+                if let c = store.cost(prints, to: prof), c <= ProfileStore.matchThreshold { pairs.append((c, p.id, prof)) }
+            }
+        }
+        pairs.sort { $0.cost < $1.cost }
+        var usedPlayers = Set<Int>(), usedProfiles = taken
+        var result: [Int: Profile] = [:]
+        for pair in pairs where !usedPlayers.contains(pair.player) && !usedProfiles.contains(pair.profile.id) {
+            usedPlayers.insert(pair.player)
+            usedProfiles.insert(pair.profile.id)
+            result[pair.player] = pair.profile
+        }
+        for p in open {
+            guard let i = players.firstIndex(where: { $0.id == p.id }) else { continue }
+            if let prof = result[p.id] {
+                if players[i].profileID != prof.id { assign(prof, to: i) }
+                // Settled once the same profile has won with plenty of votes.
+                if (setupPrints[p.id]?.count ?? 0) >= 6 { settledProfiles.insert(p.id) }
+            } else if players[i].profileID != nil {
+                clearProfile(i)
             }
         }
     }
@@ -408,37 +461,38 @@ final class GameEngine: ObservableObject {
         players[i].profileName = profile.name
         if let img = profile.image { players[i].avatar = img }
         players[i].avatarQuality = 100
-        guestPrints[players[i].id] = nil
-        showToast("Hi, \(profile.name)!")
-        SoundFX.shared.good()
-        if settings.announcer { SoundFX.shared.say("Hi, \(profile.name)!") }
+        if !greeted.contains(profile.id) {
+            greeted.insert(profile.id)
+            showToast("Hi, \(profile.name)!")
+            SoundFX.shared.good()
+            if settings.announcer { SoundFX.shared.say("Hi, \(profile.name)!") }
+        }
     }
 
-    /// Between rounds: checks faces again, so people who swapped places or walked out and back in keep their score.
-    private func verifyIdentities() {
-        guard !verifying, !ProfileStore.shared.profiles.isEmpty, let image = liveFrame else { return }
-        var poses: [Int: Pose] = [:]
-        for p in activePlayers { if let pose = p.pose { poses[p.id] = pose } }
-        guard !poses.isEmpty else { return }
-        verifying = true
-        faceQueue.async {
-            let finds = VisionJobs.captureFaces(image: image, poses: poses)
-            DispatchQueue.main.async {
-                self.verifying = false
-                let store = ProfileStore.shared
-                for f in finds {
-                    guard let print = f.print, let m = store.match(print: print),
-                          let i = self.players.firstIndex(where: { $0.id == f.playerID }),
-                          self.players[i].profileID != m.profile.id else { continue }
-                    if let j = self.players.firstIndex(where: { $0.profileID == m.profile.id }) {
-                        // The trackers mixed two people up: swap what each player slot follows.
-                        self.tracker.swap(self.players[i].id, self.players[j].id)
-                        self.showToast("Got it: \(m.profile.name) is back on track!")
-                    } else if self.players[i].profileID == nil {
-                        self.assign(m.profile, to: i)
-                    }
-                }
-            }
+    private func clearProfile(_ i: Int) {
+        players[i].profileID = nil
+        players[i].profileName = nil
+        players[i].avatar = nil
+        players[i].avatarQuality = -1
+    }
+
+    /// The host's "who is this?" pick on the phone. Nil makes the player a guest.
+    func setProfile(_ profileID: UUID?, for playerID: Int) {
+        guard let i = players.firstIndex(where: { $0.id == playerID }) else { return }
+        // Take the profile away from whoever had it.
+        if let pid = profileID, let j = players.firstIndex(where: { $0.profileID == pid }), j != i {
+            clearProfile(j)
+            manualProfiles.remove(players[j].id)
+            settledProfiles.remove(players[j].id)
+        }
+        manualProfiles.insert(playerID)
+        if let pid = profileID, let prof = ProfileStore.shared.profiles.first(where: { $0.id == pid }) {
+            greeted.insert(prof.id)
+            assign(prof, to: i)
+            // A confirmed match is a good print to learn from.
+            if let last = guestPrints[playerID]?.last { ProfileStore.shared.learn(pid, print: last) }
+        } else {
+            clearProfile(i)
         }
     }
 
@@ -616,6 +670,10 @@ final class GameEngine: ObservableObject {
         tracker.reset()
         players = []
         guestPrints = [:]
+        setupPrints = [:]
+        manualProfiles = []
+        settledProfiles = []
+        greeted = []
         snapshots = []
         snapshot = nil
         items = []
@@ -763,7 +821,6 @@ final class GameEngine: ObservableObject {
     }
 
     private func showScoreboard() {
-        verifyIdentities()
         scoreboardOrder = players.sorted { ($0.score - $0.lastDelta) > ($1.score - $1.lastDelta) }.map(\.id)
         enter(.scoreboard)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {

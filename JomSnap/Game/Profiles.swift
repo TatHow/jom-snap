@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import Vision
 
 /// A saved player: name, color, profile picture and face prints used to recognize them in frame.
 /// Profiles are opt-in and stay on this iPhone (Application Support), never uploaded.
@@ -22,9 +23,10 @@ final class ProfileStore: ObservableObject {
 
     @Published private(set) var profiles: [Profile] = []
 
-    /// How alike two face prints must be (feature-print distance) to count as the same person.
-    /// Tune on device: lower is stricter.
-    static let matchThreshold: Float = 0.62
+    /// How alike a player's face prints must be to a profile's (feature-print distance) to count as a match.
+    /// Matching is a best overall pairing between the people in frame and the saved profiles, so this
+    /// only rules out clear strangers. Tune on device: lower is stricter.
+    static let matchThreshold: Float = 0.75
     private static let maxPrints = 8
 
     private let url: URL = {
@@ -37,6 +39,35 @@ final class ProfileStore: ObservableObject {
         if let data = try? Data(contentsOf: url), let list = try? JSONDecoder().decode([Profile].self, from: data) {
             profiles = list
         }
+    }
+
+    /// Unarchived prints per profile, so matching doesn't decode the same data every frame.
+    private var cache: [UUID: [VNFeaturePrintObservation]] = [:]
+
+    private func observations(_ p: Profile) -> [VNFeaturePrintObservation] {
+        if let c = cache[p.id], c.count == p.prints.count { return c }
+        let obs = p.prints.compactMap(VisionJobs.unarchivePrint)
+        cache[p.id] = obs
+        return obs
+    }
+
+    /// How unlike a profile a set of face prints is: for each print, the distance to the profile's closest
+    /// print, then the median. Nil if nothing can be compared.
+    func cost(_ prints: [VNFeaturePrintObservation], to profile: Profile) -> Float? {
+        let refs = observations(profile)
+        guard !refs.isEmpty, !prints.isEmpty else { return nil }
+        var ds: [Float] = []
+        for x in prints {
+            var best = Float.greatestFiniteMagnitude
+            for y in refs {
+                var d: Float = 0
+                if (try? x.computeDistance(&d, to: y)) != nil { best = min(best, d) }
+            }
+            if best < .greatestFiniteMagnitude { ds.append(best) }
+        }
+        guard !ds.isEmpty else { return nil }
+        ds.sort()
+        return ds[ds.count / 2]
     }
 
     private func save() {

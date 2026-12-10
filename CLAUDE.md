@@ -21,7 +21,7 @@ More than one Claude account works on this repo. Read `docs/HANDOFF.md` first, a
 - `JomSnap/Modes/GameMode.swift`: the `GameMode` protocol, `ModeKind` (every game), `MenuPages`/`MenuLayout`, `RoundContext` (with `aspect`, `wf`/`hf`, `unit` for sizing in landscape or portrait), plus Dodge & Grab, Statue Tag and Funny Faces.
 - `JomSnap/Modes/MoreModes.swift`: the v1.7 games (Hole in the Wall, Laser Grid, Mirror Me, Paint Splat, Hot Potato, Rubber Band Jump, Team Shape, Rhythm Dodge, Boss Battle).
 - `JomSnap/Game/Models.swift`: joints, poses, body parts and penalties, `GameSettings` (saved under the key `JomSnap.settings.v6`; bump the key when you add a field), and `DrawItem` (every shape a mode can draw).
-- `JomSnap/Game/Profiles.swift`: `ProfileStore`, saved players with a photo and Vision feature prints used for face matching. `matchThreshold` needs tuning on a real device.
+- `JomSnap/Game/Profiles.swift`: `ProfileStore`, players created ahead of time, each with a photo and Vision feature prints. Faces are matched to profiles only during setup; after that the game follows bodies. Don't add face checks mid-game: Kelvin found them confusing.
 - `JomSnap/Camera/`: the camera session (1080p video, full-res stills, rotation), plus Vision jobs: person outlines, faces, face prints, profile shots.
 - `JomSnap/UI/`: `GameScreenView` (TV and phone game canvas, HUD), `GameUI` (Snappy mascot, GO!/SNAP! splash, game board menu, how-to-play), `ModeShapes` (drawing for v1.7 modes), `BoxCharacter` (box buddies, `ShapesLayer`), `Overlays`, `PhoneViews` (host panel, gallery, profiles).
 

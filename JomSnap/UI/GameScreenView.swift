@@ -44,6 +44,7 @@ struct GameCanvas: View {
                 background
                 shapesLayer
                 overlayCanvas
+                PlayerTagsLayer(engine: engine, size: world, scale: scale)
                 if engine.phase == .reveal, let snap = engine.snapshot { revealLabels(snap) }
             }
             .frame(width: world.width, height: world.height)
@@ -339,5 +340,54 @@ struct RevealLabel: View {
                 .padding(.vertical, 4 * scale)
                 .background(Capsule().fill(Color.white))
         }
+    }
+}
+
+/// Each player's profile picture and name floating above their head, so everyone can see who is who.
+struct PlayerTagsLayer: View {
+    @ObservedObject var engine: GameEngine
+    let size: CGSize
+    let scale: CGFloat
+
+    private var visible: Bool { [Phase.setup, .telegraph, .live].contains(engine.phase) }
+
+    var body: some View {
+        ZStack {
+            if visible {
+                ForEach(engine.players.filter { !$0.isAway }) { p in
+                    if let head = p.pose?.head {
+                        PlayerTag(player: p, scale: scale)
+                            .position(tagPoint(head, pose: p.pose))
+                    }
+                }
+            }
+        }
+        .frame(width: size.width, height: size.height)
+        .allowsHitTesting(false)
+    }
+
+    private func tagPoint(_ head: CGPoint, pose: Pose?) -> CGPoint {
+        // Above the head by about a head's height, kept on screen.
+        let lift = max(70 * scale, (pose?.height ?? 0.5) * size.height * 0.16)
+        return CGPoint(x: head.x * size.width, y: max(46 * scale, head.y * size.height - lift))
+    }
+}
+
+struct PlayerTag: View {
+    let player: Player
+    let scale: CGFloat
+
+    var body: some View {
+        VStack(spacing: 2 * scale) {
+            AvatarView(player: player, size: 58 * scale)
+            Text(player.name)
+                .font(Theme.font(17 * scale, .black))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .padding(.horizontal, 10 * scale)
+                .padding(.vertical, 2 * scale)
+                .background(Capsule().fill(player.color))
+        }
+        .shadow(color: Theme.navy.opacity(0.4), radius: 0, x: 0, y: 3 * scale)
     }
 }

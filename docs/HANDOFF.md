@@ -17,13 +17,14 @@ Update this file at the end of every session: what changed, what's unverified, a
   - Before each game there's a how-to-play screen where every player raises both hands to say they're ready.
 - Profiles:
   - Host panel → Players → Profiles. Create a profile with a name and a 3-2-1 photo from the game camera, rename it, delete it, save a guest from the current session as a profile, or delete all face data.
-  - Recognition works by comparing Vision image feature prints of face crops (`ProfileStore.match`).
-  - During setup, a saved player is recognized and greeted ("Hi, Kelvin!"). Between rounds, faces are checked again, and if two people's trackers got swapped, they're swapped back.
+  - Recognition compares Vision image feature prints of face crops.
+  - **1.7.1 change (Kelvin's feedback: v1.7.0 kept confusing people).** Faces are used only during setup, to match people to profiles created ahead of time. Each person's prints over several frames are compared to every profile (`ProfileStore.cost`, median distance), and the closest pairs overall win, each profile used once (`GameEngine.matchProfiles`). A match locks after 6 prints. The host can fix any match in the phone's "Who's who" picker, which locks it and teaches the profile that print. Once the match starts there are no face checks at all: the game follows bodies only.
+  - Each player's profile picture and name float above their head during setup and play (`PlayerTagsLayer`).
 - Settings key bumped to v6, so settings reset once after updating.
 - The build's release job now keeps only the newest two releases.
 
 ## Unverified / risks
-- Face recognition uses general image feature prints, not a face-identity model. Tune `ProfileStore.matchThreshold` (0.62) on a device. If it's not reliable enough, bundle a small Core ML face-embedding model.
+- Face recognition uses general image feature prints, not a face-identity model. Tune `ProfileStore.matchThreshold` (now 0.75, which only rules out clear strangers) on a device. If it's not reliable enough, bundle a small Core ML face-embedding model.
 - All the new modes' timings and sizes (`unit`, `wf`/`hf`) were tuned on paper. Play-test them in a living room and on the iPhone Duo in portrait.
 
 ## Next

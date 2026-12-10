@@ -137,6 +137,31 @@ struct HostPanel: View {
                 }
             }
 
+            if engine.phase == .setup && !engine.players.isEmpty && !ProfileStore.shared.profiles.isEmpty {
+                Section {
+                    ForEach(engine.players) { p in
+                        Picker(selection: Binding(get: { p.profileID }, set: { engine.setProfile($0, for: p.id) })) {
+                            Text("Guest").tag(UUID?.none)
+                            ForEach(ProfileStore.shared.profiles) { prof in
+                                Text(prof.name).tag(UUID?.some(prof.id))
+                            }
+                        } label: {
+                            HStack(spacing: 10) {
+                                AvatarView(player: p, size: 36)
+                                Text("Player \(p.id + 1)")
+                                if engine.manualProfiles.contains(p.id) {
+                                    Image(systemName: "hand.tap.fill").foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                } header: {
+                    Text("Who's who")
+                } footer: {
+                    Text("Players are matched to saved profiles by face while they get ready. If one is wrong, pick the right profile here. Once the game starts, each player keeps their profile and the game follows their body.")
+                }
+            }
+
             Section("Players") {
                 NavigationLink {
                     ProfilesView(engine: engine)
