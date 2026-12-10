@@ -299,10 +299,10 @@ struct MenuTileView: View {
         }
     }
 
-    private var symbol: String {
+    private var art: String {
         switch tile {
-        case let .mode(k): return k.symbol
-        case .party: return "party.popper.fill"
+        case let .mode(k): return k.art
+        case .party: return "TileParty"
         }
     }
 
@@ -324,14 +324,13 @@ struct MenuTileView: View {
             ZStack {
                 Circle().fill(LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom))
                 Circle().stroke(Color.white, lineWidth: 6 * scale)
-                if case .party = tile {
-                    Snappy(size: 110 * scale, mood: .excited, time: time)
-                } else {
-                    Image(systemName: symbol)
-                        .font(.system(size: 64 * scale, weight: .bold))
-                        .foregroundStyle(.white)
-                        .shadow(color: Theme.navy.opacity(0.35), radius: 0, x: 0, y: 4 * scale)
-                }
+                // Rendered Kenney 3D model (CC0), big enough to stay sharp at 3x.
+                Image(art)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFit()
+                    .frame(width: 112 * scale, height: 112 * scale)
+                    .shadow(color: Theme.navy.opacity(0.35), radius: 0, x: 0, y: 4 * scale)
             }
             .frame(width: 130 * scale, height: 130 * scale)
             .rotationEffect(.degrees(hovered ? sin(time * 8) * 6 : 0))
@@ -414,10 +413,10 @@ struct TitleOverlay: View {
 
     private var landscapeLayout: some View {
         ZStack {
-            Polaroid(characters: ["CrewBlob", "CrewRobot"], tilt: -8, scale: scale).position(at(960, 120))
-            Polaroid(characters: ["CrewCat"], tilt: 10, scale: scale * 0.8).position(at(1130, 180))
-            Polaroid(characters: ["CrewBlob", "CrewCat"], tilt: -10, scale: scale * 0.9).position(at(70, 380))
-            Polaroid(characters: ["CrewCat", "CrewBlob"], tilt: 12, scale: scale * 0.8).position(at(590, 330))
+            Polaroid(characters: ["CrewPanda", "CrewPink"], tilt: -8, scale: scale).position(at(960, 120))
+            Polaroid(characters: ["CrewChick"], tilt: 10, scale: scale * 0.8).position(at(1130, 180))
+            Polaroid(characters: ["CrewGreen", "CrewFox"], tilt: -10, scale: scale * 0.9).position(at(70, 380))
+            Polaroid(characters: ["CrewPurple", "CrewPanda"], tilt: 12, scale: scale * 0.8).position(at(590, 330))
             CrewStage(scale: scale, time: t).position(at(350, 520))
             TitleLogo(scale: scale).position(at(330, 165))
             StartButton(scale: scale, time: t) { engine.startFromTitle() }.position(at(870, 390))
@@ -612,9 +611,9 @@ struct CrewStage: View {
             Ellipse().fill(Color(red: 1, green: 0.98, blue: 0.95))
                 .overlay(Ellipse().stroke(Color(red: 0.92, green: 0.86, blue: 0.77), lineWidth: 4 * scale))
                 .frame(width: 500 * scale, height: 92 * scale).offset(y: 105 * scale)
-            crew("CrewCat", w: 290, h: 290, x: 10, y: -95, phase: 0)
-            crew("CrewBlob", w: 190, h: 209, x: -150, y: 5, phase: 1.3)
-            crew("CrewRobot", w: 193, h: 220, x: 185, y: 0, phase: 2.6)
+            crew("CrewFox", w: 270, h: 270, x: 10, y: -95, phase: 0)
+            crew("CrewGreen", w: 215, h: 215, x: -160, y: 0, phase: 1.3)
+            crew("CrewPurple", w: 215, h: 215, x: 185, y: 0, phase: 2.6)
             Snappy(size: 150 * scale, mood: .excited, time: time).offset(x: 10 * scale, y: 40 * scale)
         }
         .frame(width: 520 * scale, height: 380 * scale)
@@ -801,9 +800,11 @@ struct ModeIntroCard: View {
     private var howTo: some View {
         VStack(alignment: .leading, spacing: 14 * scale) {
             HStack(spacing: 14 * scale) {
-                Image(systemName: kind.symbol)
-                    .font(.system(size: 54 * scale, weight: .bold))
-                    .foregroundStyle(.white)
+                Image(kind.art)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFit()
+                    .padding(12 * scale)
                     .frame(width: 100 * scale, height: 100 * scale)
                     .background(Circle().fill(LinearGradient(colors: kind.colors, startPoint: .top, endPoint: .bottom))
                         .overlay(Circle().stroke(Color.white, lineWidth: 6 * scale)))

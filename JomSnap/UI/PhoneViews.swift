@@ -37,6 +37,9 @@ struct PhoneRootView: View {
             }
         }
         .animation(Theme.bounce, value: panel)
+        #if DEBUG
+        .onAppear { if let p = ScreenshotDemo.panel { panel = p } }
+        #endif
         .onChange(of: panel) { _, now in
             // Dim again when the controls close while the TV is playing.
             if now == nil && engine.tvConnected && !engine.settings.tabletop { ScreenDimmer.dim() }

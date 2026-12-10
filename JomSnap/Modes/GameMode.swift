@@ -58,6 +58,24 @@ enum ModeKind: String, CaseIterable, Identifiable {
         }
     }
 
+    /// Tile picture: a Kenney 3D model (CC0) rendered to a large transparent PNG.
+    var art: String {
+        switch self {
+        case .boxDodge: return "TileDodge"
+        case .holeInWall: return "TileWall"
+        case .statueTag: return "TileStatue"
+        case .funnyFaces: return "TileFaces"
+        case .laserGrid: return "TileLaser"
+        case .mirrorMe: return "TileMirror"
+        case .paintSplat: return "TilePaint"
+        case .hotPotato: return "TilePotato"
+        case .rubberBand: return "TileBand"
+        case .teamShape: return "TileTeam"
+        case .rhythmDodge: return "TileRhythm"
+        case .bossBattle: return "TileBoss"
+        }
+    }
+
     var symbol: String {
         switch self {
         case .boxDodge: return "star.fill"

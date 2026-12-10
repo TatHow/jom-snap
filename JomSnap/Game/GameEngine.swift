@@ -113,6 +113,9 @@ final class GameEngine: ObservableObject {
         timer = t
         // The camera stays off on the title screen; Start turns it on.
         enter(.title)
+        #if DEBUG
+        startScreenshotDemo()
+        #endif
     }
 
     /// The title screen's Start button: ultra-wide camera on, then the staging screen.
@@ -1139,3 +1142,125 @@ final class GameEngine: ObservableObject {
         return renderer.uiImage
     }
 }
+
+#if DEBUG
+// MARK: - Screenshot demo (Debug builds only)
+
+/// Lets the simulator screenshot job show real screens without a camera. Started with the launch argument
+/// `-JomSnapDemo <title|staging|players|settings>` and `-JomSnapDemoPortrait YES|NO`. Never in Release builds.
+enum ScreenshotDemo {
+    static var scene: String? { UserDefaults.standard.string(forKey: "JomSnapDemo") }
+    static var portrait: Bool { UserDefaults.standard.bool(forKey: "JomSnapDemoPortrait") }
+
+    /// The phone panel to open on launch, if any.
+    static var panel: PanelPage? {
+        switch scene {
+        case "players": return .players
+        case "settings": return .settings
+        default: return nil
+        }
+    }
+}
+
+extension GameEngine {
+    func startScreenshotDemo() {
+        guard let scene = ScreenshotDemo.scene else { return }
+        var s = settings
+        s.tabletop = true
+        s.mirrorView = true
+        s.upperBodyOnly = true
+        s.tabletopOrientation = ScreenshotDemo.portrait ? .portrait : .landscape
+        settings = s
+        DispatchQueue.main.async { OrientationLock.refresh() }
+        seedDemoProfiles()
+        guard scene == "staging" else { return }
+        redoSetup()
+        let started = CACurrentMediaTime()
+        var named = false
+        let t = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            let time = CACurrentMediaTime() - started
+            self.demoFrame(time: time)
+            // Put a saved player on each body once they show up, like the face match would.
+            if !named && self.players.count >= 3 {
+                named = true
+                let profs = ProfileStore.shared.profiles
+                for (i, p) in self.players.sorted(by: { $0.id < $1.id }).enumerated() where i < profs.count {
+                    self.setProfile(profs[[1, 0, 2][i]].id, for: p.id)
+                }
+            }
+        }
+        RunLoop.main.add(t, forMode: .common)
+    }
+
+    /// Sample players, using the crew art as their photos.
+    private func seedDemoProfiles() {
+        let store = ProfileStore.shared
+        guard store.profiles.isEmpty else { return }
+        for (name, art) in [("Mei", "CrewFox"), ("Arjun", "CrewGreen"), ("Sofia", "CrewPurple"), ("Ben", "CrewPanda"), ("Aiko", "CrewChick"), ("Leo", "CrewPink")] {
+            if let img = UIImage(named: art)?.cgImage { _ = store.add(name: name, photo: img, signatures: []) }
+        }
+    }
+
+    /// A plain room picture plus three people standing in it. The middle one is the main player,
+    /// holding their right hand on the third game tile.
+    private func demoFrame(time: Double) {
+        let portrait = ScreenshotDemo.portrait
+        let size = portrait ? CGSize(width: 720, height: 1280) : CGSize(width: 1280, height: 720)
+        let image = Self.demoRoom(size)
+        let xs: [CGFloat] = portrait ? [0.22, 0.5, 0.78] : [0.25, 0.5, 0.75]
+        let target = portrait ? CGPoint(x: 0.66, y: 0.18) : CGPoint(x: 0.5, y: 0.27)
+        let onTile = time.truncatingRemainder(dividingBy: 4.0) < 3.5
+        var poses: [Pose] = []
+        for (i, x) in xs.enumerated() {
+            poses.append(Self.demoPose(x: x, portrait: portrait, point: i == 1 && onTile ? target : nil))
+        }
+        ingest(image, poses, 0.6)
+    }
+
+    private static var roomCache: [CGFloat: CGImage] = [:]
+
+    private static func demoRoom(_ size: CGSize) -> CGImage {
+        if let c = roomCache[size.width] { return c }
+        let fmt = UIGraphicsImageRendererFormat()
+        fmt.scale = 1
+        let img = UIGraphicsImageRenderer(size: size, format: fmt).image { ctx in
+            let cg = ctx.cgContext
+            let colors = [UIColor(red: 0.55, green: 0.47, blue: 0.4, alpha: 1).cgColor,
+                          UIColor(red: 0.32, green: 0.27, blue: 0.24, alpha: 1).cgColor] as CFArray
+            let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1])!
+            cg.drawLinearGradient(g, start: .zero, end: CGPoint(x: 0, y: size.height), options: [])
+            UIColor(red: 0.25, green: 0.2, blue: 0.17, alpha: 1).setFill()
+            cg.fill(CGRect(x: 0, y: size.height * 0.78, width: size.width, height: size.height * 0.22))
+        }
+        let c = img.cgImage!
+        roomCache[size.width] = c
+        return c
+    }
+
+    /// An upper-body pose in camera-picture units. With `point`, the main hand reaches to that spot.
+    private static func demoPose(x: CGFloat, portrait: Bool, point: CGPoint?) -> Pose {
+        let u: CGFloat = portrait ? 0.09 : 0.16        // shoulder half-width
+        let v: CGFloat = portrait ? 0.07 : 0.12        // vertical unit
+        let top: CGFloat = portrait ? 0.55 : 0.5
+        var p: [Joint: CGPoint] = [
+            .nose: CGPoint(x: x, y: top), .leftEye: CGPoint(x: x + u * 0.15, y: top - v * 0.15),
+            .rightEye: CGPoint(x: x - u * 0.15, y: top - v * 0.15),
+            .leftEar: CGPoint(x: x + u * 0.35, y: top - v * 0.05), .rightEar: CGPoint(x: x - u * 0.35, y: top - v * 0.05),
+            .neck: CGPoint(x: x, y: top + v * 0.9),
+            .leftShoulder: CGPoint(x: x + u, y: top + v), .rightShoulder: CGPoint(x: x - u, y: top + v),
+            .leftElbow: CGPoint(x: x + u * 1.2, y: top + v * 2.2), .rightElbow: CGPoint(x: x - u * 1.2, y: top + v * 2.2),
+            .leftWrist: CGPoint(x: x + u * 1.1, y: top + v * 3.2), .rightWrist: CGPoint(x: x - u * 1.1, y: top + v * 3.2),
+            .root: CGPoint(x: x, y: top + v * 3.6),
+            .leftHip: CGPoint(x: x + u * 0.6, y: top + v * 3.6), .rightHip: CGPoint(x: x - u * 0.6, y: top + v * 3.6),
+        ]
+        if let point {
+            // The picture is mirrored, so Vision's "left" is the player's right hand.
+            let elbow = CGPoint(x: point.x + u * 0.5, y: point.y + v * 1.6)
+            p[.leftElbow] = elbow
+            p[.leftWrist] = CGPoint(x: point.x + (elbow.x - point.x) * 0.23, y: point.y + (elbow.y - point.y) * 0.23)
+        }
+        return Pose(points: p)
+    }
+}
+#endif

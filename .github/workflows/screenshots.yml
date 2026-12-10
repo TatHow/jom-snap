@@ -1,0 +1,96 @@
+name: Simulator screenshots
+
+# Runs the real app (Debug build) in an iPhone simulator and saves screenshots as a workflow artifact.
+# It makes no IPA and no release. The simulator has no camera, so the staging screen uses the
+# Debug-only screenshot demo (a plain room picture with three pretend bodies; see ScreenshotDemo).
+# Started by hand, or by a push whose commit message contains [shots] (workflow_dispatch only works once
+# this file is on main).
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/**']
+
+permissions:
+  contents: read
+
+jobs:
+  shots:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[shots]')
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          PICK=$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -1)
+          echo "Using $PICK"
+          sudo xcode-select -s "$PICK/Contents/Developer"
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        timeout-minutes: 5
+        run: |
+          curl -fsSL -o /tmp/xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip
+          unzip -q /tmp/xcodegen.zip -d /tmp/xcodegen
+          echo "/tmp/xcodegen/xcodegen/bin" >> "$GITHUB_PATH"
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Pick and boot a simulator
+        run: |
+          xcrun simctl list devices available
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json,sys
+          d=json.load(sys.stdin)["devices"]
+          c=[x for r,l in d.items() if "iOS" in r for x in l]
+          pro=[x for x in c if x["name"].startswith("iPhone") and "Pro" in x["name"] and "Max" not in x["name"]]
+          ph=[x for x in c if x["name"].startswith("iPhone")]
+          print((pro or ph)[-1]["udid"])')
+          echo "SIM=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl status_bar "$UDID" override --time "9:41" --batteryState charged --batteryLevel 100 || true
+
+      - name: Build for the simulator (Debug)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project JomSnap.xcodeproj \
+            -scheme JomSnap \
+            -configuration Debug \
+            -destination "id=$SIM" \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            build > build.log 2>&1 || { grep -E "error:" -A3 build.log | head -200; echo "BUILD FAILED"; exit 1; }
+          grep -E "\*\* BUILD (SUCCEEDED|FAILED)" build.log || true
+          test -x build/Build/Products/Debug-iphonesimulator/JomSnap.app/JomSnap
+
+      - name: Take screenshots
+        run: |
+          APP=build/Build/Products/Debug-iphonesimulator/JomSnap.app
+          BID=$(/usr/libexec/PlistBuddy -c "Print CFBundleIdentifier" "$APP/Info.plist")
+          xcrun simctl install "$SIM" "$APP"
+          xcrun simctl privacy "$SIM" grant camera "$BID" || true
+          mkdir -p shots
+          shot() {  # name scene portrait wait [extra shots]
+            xcrun simctl terminate "$SIM" "$BID" 2>/dev/null || true
+            xcrun simctl launch "$SIM" "$BID" -JomSnapDemo "$2" -JomSnapDemoPortrait "$3"
+            sleep "$4"
+            xcrun simctl io "$SIM" screenshot "shots/$1.png"
+          }
+          shot 01-title-landscape title NO 8
+          shot 02-title-portrait title YES 8
+          shot 03-staging-landscape staging NO 9
+          sleep 1; xcrun simctl io "$SIM" screenshot shots/03b-staging-landscape.png
+          shot 04-staging-portrait staging YES 9
+          sleep 1; xcrun simctl io "$SIM" screenshot shots/04b-staging-portrait.png
+          shot 05-players-landscape players NO 8
+          shot 06-settings-landscape settings NO 8
+          ls -la shots
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: shots/
