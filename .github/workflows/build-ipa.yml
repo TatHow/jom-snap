@@ -3,6 +3,12 @@ name: Build IPA
 # Builds only when started by hand (Actions tab > Build IPA > Run workflow).
 on:
   workflow_dispatch:
+    inputs:
+      xcode:
+        description: "Xcode to build with: 27, or 26 only when GitHub's Xcode 27 machines aren't picking up jobs"
+        type: choice
+        options: ['27', '26']
+        default: '27'
 
 permissions:
   contents: write
@@ -15,21 +21,27 @@ jobs:
   build:
     # GitHub's Xcode 27 runner. From iOS 27 the TV only gets its own screen (instead of mirroring the phone) when the
     # app registers it in code (see PhoneHostingController), and that call needs the iOS 27 SDK, so Xcode 27.
-    runs-on: xcode-27
+    # The "26" choice builds on macos-26 with Xcode 26.6 and makes the same call by name (SDK_BEFORE_IOS27); it's
+    # only for days when GitHub's Xcode 27 machines don't pick jobs up (cancelled after 15 minutes).
+    runs-on: ${{ inputs.xcode == '26' && 'macos-26' || 'xcode-27' }}
     timeout-minutes: 40
+    outputs:
+      xcode: ${{ steps.pick.outputs.xcode }}
     steps:
       - uses: actions/checkout@v4
 
       - name: Select Xcode
+        id: pick
         run: |
           ls -d /Applications/Xcode*.app || true
           # Pinned, so a runner image update can't change the build. Fail loudly if the runner no longer has it.
-          PICK=/Applications/Xcode_27.2.0.app
+          if [ "${{ inputs.xcode }}" = "26" ]; then PICK=/Applications/Xcode_26.6.0.app; else PICK=/Applications/Xcode_27.2.0.app; fi
           test -d "$PICK" || { echo "Pinned $PICK is missing on this runner"; exit 1; }
           echo "Using $PICK"
           sudo xcode-select -s "$PICK/Contents/Developer"
           xcodebuild -version
           xcodebuild -showsdks | grep -i iphoneos
+          echo "xcode=$(xcodebuild -version | head -1)" >> "$GITHUB_OUTPUT"
 
       - name: Install XcodeGen
         timeout-minutes: 5
@@ -44,6 +56,8 @@ jobs:
       - name: Build (unsigned)
         run: |
           set -o pipefail
+          FLAGS='$(inherited)'
+          if [ "${{ inputs.xcode }}" = "26" ]; then FLAGS='$(inherited) -DSDK_BEFORE_IOS27'; fi
           xcodebuild \
             -project JomSnap.xcodeproj \
             -scheme JomSnap \
@@ -52,6 +66,7 @@ jobs:
             -destination 'generic/platform=iOS' \
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            OTHER_SWIFT_FLAGS="$FLAGS" \
             build > build.log 2>&1 || { grep -E "error:" build.log | sort -u | head -50; echo "BUILD FAILED"; exit 1; }
           grep -E "\*\* BUILD (SUCCEEDED|FAILED)" build.log || true
           # A failed compile can still leave an .app folder with only resources in it, so check for the binary.
@@ -105,7 +120,7 @@ jobs:
           MAIN=$(ls dist/*.ipa | head -1)
           VERSION=$(basename "$MAIN" .ipa | sed -E 's/JomSnap-v//')
           TAG="v${VERSION}"
-          NOTES="IPA for sideloading (ad-hoc signed; Sideloadly, AltStore, SideStore or LiveContainer re-sign it with your Apple ID). Built with Xcode 27.2 from ${GITHUB_SHA::7}."
+          NOTES="IPA for sideloading (ad-hoc signed; Sideloadly, AltStore, SideStore or LiveContainer re-sign it with your Apple ID). Built with ${{ needs.build.outputs.xcode }} from ${GITHUB_SHA::7}."
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/*.ipa --clobber
             gh release edit "$TAG" --notes "$NOTES"

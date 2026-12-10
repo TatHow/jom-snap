@@ -69,17 +69,31 @@ final class PhoneHostingController: FullScreenHostingController<PhoneRootView> {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        // The IPA is always built with Xcode 27. The simulator screenshot job may use Xcode 26 (no iOS 27 SDK)
-        // and sets SDK_BEFORE_IOS27 to leave this out; the simulator has no AirPlay anyway.
-        #if !SDK_BEFORE_IOS27
         if #available(iOS 27.0, *) {
             let config = UISceneConfiguration(name: "TV", sessionRole: .windowExternalDisplayNonInteractive)
             config.delegateClass = ExternalSceneDelegate.self
+            #if SDK_BEFORE_IOS27
+            tvRegistration = registerByName(config)
+            #else
             tvRegistration = registerSceneAccessory(UISceneAccessory.externalNonInteractive(sceneConfiguration: config))
-            NSLog("JomSnap TV: registered the TV screen as a scene accessory (iOS 27)")
+            #endif
+            NSLog("JomSnap TV: TV screen registered as a scene accessory: %@", tvRegistration == nil ? "no" : "yes")
         }
-        #endif
     }
+
+    #if SDK_BEFORE_IOS27
+    /// The same iOS 27 call, made by name, for builds with Xcode 26 (no iOS 27 SDK): the simulator screenshot
+    /// job, or an IPA built on macos-26 when GitHub's Xcode 27 machines aren't picking up jobs.
+    private func registerByName(_ config: UISceneConfiguration) -> AnyObject? {
+        guard let found = NSClassFromString("UISceneAccessory") else { return nil }
+        let accessoryClass = found as AnyObject
+        let make = NSSelectorFromString("externalNonInteractiveSceneAccessoryWithConfiguration:")
+        let register = NSSelectorFromString("registerSceneAccessory:")
+        guard accessoryClass.responds(to: make), responds(to: register),
+              let accessory = accessoryClass.perform(make, with: config)?.takeUnretainedValue() else { return nil }
+        return perform(register, with: accessory)?.takeUnretainedValue()
+    }
+    #endif
 }
 
 /// The phone: the game itself, or host controls while the TV shows the game.
