@@ -149,6 +149,9 @@ struct HostPanel: View {
                             HStack(spacing: 10) {
                                 AvatarView(player: p, size: 36)
                                 Text("Player \(p.id + 1)")
+                                if engine.mainPlayer?.id == p.id {
+                                    Image(systemName: "crown.fill").foregroundStyle(Theme.sun)
+                                }
                                 if engine.manualProfiles.contains(p.id) {
                                     Image(systemName: "hand.tap.fill").foregroundStyle(.secondary)
                                 }
@@ -158,7 +161,7 @@ struct HostPanel: View {
                 } header: {
                     Text("Who's who")
                 } footer: {
-                    Text("Players are matched to saved profiles by face while they get ready. If one is wrong, pick the right profile here. Once the game starts, each player keeps their profile and the game follows their body.")
+                    Text("Players are matched to saved profiles by face while they get ready. If one is wrong, pick the right profile here. Once the game starts, each player keeps their profile and the game follows their body. The crown marks the main player, who runs menus, pause and skip: the highest-priority person in frame. Set the priority order by dragging profiles on the Profiles screen.")
                 }
             }
 
@@ -210,7 +213,7 @@ struct HostPanel: View {
             }
 
             Section {
-                Text("Gestures: raise both hands to lock in or open the game menu. In the menu, raise a hand to point and hold still to pick. Both hands on your head for 1 s pauses. A T-pose for 1 s skips ahead.")
+                Text("Gestures: raise both hands to lock in or open the game menu. In the menu, raise a hand to point and hold still to pick. Only the main player (the crown: the highest-priority profile in frame, set by dragging on the Profiles screen) can pause or skip, and only between rounds: cross your forearms in an X in front of your chest for 2 s to pause (a Pausing meter shows first), or hold a T-pose for 1 s to skip ahead. Anyone raises both hands to carry on. The Pause button here works any time.")
                 Text("Privacy: all camera processing stays on this iPhone. Guest face pictures are kept only while the app is open. Profiles (name, picture and face prints for recognition) are saved on this iPhone only when you create one, and you can delete them any time. Snapshots are saved only when you tap Save.")
             }
             .font(.footnote)
@@ -372,7 +375,6 @@ struct SnapshotDetail: View {
 struct ProfilesView: View {
     @ObservedObject var engine: GameEngine
     @ObservedObject private var store = ProfileStore.shared
-    @State private var renaming: Profile?
     @State private var newName = ""
     @State private var savingGuest: Player?
     @State private var confirmDeleteAll = false
@@ -392,28 +394,33 @@ struct ProfilesView: View {
             }
 
             if !store.profiles.isEmpty {
-                Section("Saved profiles") {
-                    ForEach(store.profiles) { p in
-                        Button {
-                            newName = p.name
-                            renaming = p
+                Section {
+                    ForEach(Array(store.profiles.enumerated()), id: \.element.id) { index, p in
+                        NavigationLink {
+                            ProfileEditView(engine: engine, profileID: p.id)
                         } label: {
                             HStack(spacing: 12) {
+                                PriorityBadge(rank: index + 1)
                                 profileImage(p).frame(width: 48, height: 48).clipShape(Circle())
                                     .overlay(Circle().stroke(p.color, lineWidth: 3))
                                 VStack(alignment: .leading) {
                                     Text(p.name).font(.headline)
-                                    Text(engine.players.contains { $0.profileID == p.id } ? "Playing now" : "\(p.prints.count) face prints")
-                                        .font(.caption).foregroundStyle(.secondary)
+                                    if engine.players.contains(where: { $0.profileID == p.id }) {
+                                        Text("Playing now").font(.caption).foregroundStyle(.secondary)
+                                    }
                                 }
                             }
                         }
-                        .buttonStyle(.plain)
                     }
+                    .onMove { from, to in store.move(fromOffsets: from, toOffset: to) }
                     .onDelete { idx in
                         store.delete(Set(idx.map { store.profiles[$0].id }))
                         engine.refreshProfileNames()
                     }
+                } header: {
+                    Text("Priority order")
+                } footer: {
+                    Text("Drag to reorder (press and hold a profile, or tap Edit). The highest profile in frame is the main player, who wears the crown and runs menus, pause and skip. Anyone lower, kids included, takes over when nobody higher is playing. Guests come last.")
                 }
             }
 
@@ -440,14 +447,7 @@ struct ProfilesView: View {
             }
         }
         .navigationTitle("Profiles")
-        .alert("Rename", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
-            TextField("Name", text: $newName)
-            Button("Save") {
-                if let p = renaming { store.rename(p.id, to: newName); engine.refreshProfileNames() }
-                renaming = nil
-            }
-            Button("Cancel", role: .cancel) { renaming = nil }
-        }
+        .toolbar { if store.profiles.count > 1 { EditButton() } }
         .alert("Name this player", isPresented: Binding(get: { savingGuest != nil }, set: { if !$0 { savingGuest = nil } })) {
             TextField("Name", text: $newName)
             Button("Save") {
@@ -482,7 +482,7 @@ struct ProfileCaptureView: View {
     @State private var name = ""
     @State private var countdown: Int?
     @State private var shot: VisionJobs.ProfileShot?
-    @State private var extraPrint: Data?
+    @State private var extraSignature: [Float]?
     @State private var message: String?
     @State private var busy = false
 
@@ -539,7 +539,8 @@ struct ProfileCaptureView: View {
                         .buttonStyle(.bordered)
                         Button("Save profile") {
                             guard let shot else { return }
-                            ProfileStore.shared.add(name: name, photo: shot.photo, prints: [shot.print] + (extraPrint.map { [$0] } ?? []))
+                            ProfileStore.shared.add(name: name, photo: shot.photo,
+                                                    signatures: [shot.signature] + (extraSignature.map { [$0] } ?? []))
                             dismiss()
                         }
                         .buttonStyle(.borderedProminent)
@@ -569,7 +570,7 @@ struct ProfileCaptureView: View {
                         busy = false
                         if let result, result.quality >= 0.2 {
                             shot = result
-                            extraPrint = extra
+                            extraSignature = extra
                         } else {
                             message = result == nil ? "No face found. Move a little closer and face the camera." : "That one was blurry. Hold still and try again."
                         }
@@ -579,5 +580,70 @@ struct ProfileCaptureView: View {
         }
         SoundFX.shared.tick()
         step(3)
+    }
+}
+
+/// "#1", "#2"... next to each profile; #1 gets a crown.
+struct PriorityBadge: View {
+    let rank: Int
+
+    var body: some View {
+        ZStack {
+            Circle().fill(rank == 1 ? Theme.sun : Color.secondary.opacity(0.2))
+            if rank == 1 {
+                Image(systemName: "crown.fill").font(.system(size: 13, weight: .black)).foregroundStyle(Theme.navy)
+            } else {
+                Text("\(rank)").font(.system(size: 14, weight: .black, design: .rounded))
+            }
+        }
+        .frame(width: 28, height: 28)
+    }
+}
+
+/// Edit a saved profile's name.
+struct ProfileEditView: View {
+    @ObservedObject var engine: GameEngine
+    let profileID: UUID
+    @ObservedObject private var store = ProfileStore.shared
+    @State private var name = ""
+
+    var body: some View {
+        Form {
+            if let p = store.profile(profileID) {
+                Section {
+                    HStack {
+                        Spacer()
+                        Group {
+                            if let img = p.image {
+                                Image(decorative: img, scale: 1).resizable().scaledToFill()
+                            } else {
+                                Circle().fill(p.color)
+                            }
+                        }
+                        .frame(width: 120, height: 120).clipShape(Circle())
+                        .overlay(Circle().stroke(p.color, lineWidth: 5))
+                        Spacer()
+                    }
+                    .listRowBackground(Color.clear)
+                }
+                Section("Name") {
+                    TextField("Name", text: $name)
+                        .textInputAutocapitalization(.words)
+                        .onSubmit { save() }
+                }
+            }
+        }
+        .navigationTitle("Edit profile")
+        .onAppear {
+            if let p = store.profile(profileID) {
+                name = p.name
+            }
+        }
+        .onDisappear { save() }
+    }
+
+    private func save() {
+        store.rename(profileID, to: name)
+        engine.refreshProfileNames()
     }
 }

@@ -151,7 +151,7 @@ final class GameEngine: ObservableObject {
             let ids = Set(tracker.tracks.keys)
             list.removeAll { !ids.contains($0.id) }
             // A slot number can be reused by a different person, so forget face data for slots that left.
-            for id in Set(setupPrints.keys).subtracting(ids) { setupPrints[id] = nil; guestPrints[id] = nil }
+            for id in Set(setupPrints.keys).subtracting(ids) { setupPrints[id] = nil }
             manualProfiles.formIntersection(ids)
             settledProfiles.formIntersection(ids)
             for id in ids.sorted() where !list.contains(where: { $0.id == id }) {
@@ -184,14 +184,20 @@ final class GameEngine: ObservableObject {
             if anyFired(.handsUp, hold: 1.0) { resume() }
             return
         }
-        if phase.inRound && anyFired(.handsOnHead, hold: 1.0) {
-            pause()
-            return
+        // Body controls belong to the main player only, and only between rounds, so nobody pauses or
+        // skips by accident while dodging. The phone's Pause button works any time.
+        let betweenRounds = [Phase.reveal, .scoreboard, .modeIntro].contains(phase)
+        if betweenRounds, let host = mainPlayer {
+            if fired(.armsCrossed, host, hold: Self.pauseHold) {
+                pause(by: host.name)
+                return
+            }
+            if fired(.tPose, host, hold: 1.0) {
+                skip()
+                return
+            }
         }
-        if [Phase.reveal, .scoreboard, .modeIntro].contains(phase), let host = activePlayers.first, fired(.tPose, host, hold: 1.0) {
-            skip()
-            return
-        }
+        if [Phase.modeIntro, .telegraph, .live, .scoreboard].contains(phase), now - lastIdentityScan > 1.2 { identityScan(now) }
 
         switch phase {
         case .needsCamera:
@@ -233,7 +239,7 @@ final class GameEngine: ObservableObject {
         case .menu:
             updateMenu(now)
         case .results:
-            if anyFired(.handsUp, hold: 1.5) { continueAfterResults() }
+            if let host = mainPlayer, fired(.handsUp, host, hold: 1.5) { continueAfterResults() }
         }
     }
 
@@ -383,15 +389,84 @@ final class GameEngine: ObservableObject {
         }
     }
 
+    // MARK: - Main player and priority
+
+    /// Higher wins the main player spot: saved profiles by their order on the Profiles screen, then guests.
+    private func rank(_ p: Player) -> Int {
+        let store = ProfileStore.shared
+        guard let i = store.priority(of: p.profileID) else { return 0 }  // guest
+        return store.profiles.count - i
+    }
+
+    /// The player who runs the game with body gestures (menus, skip, pause, continue): the highest-priority
+    /// person in frame, lowest slot on a tie. Anyone (a kid included) gets it when nobody higher is playing.
+    var mainPlayer: Player? {
+        let pool = activePlayers.filter { $0.pose != nil }
+        let list = pool.isEmpty ? activePlayers : pool
+        return list.min { a, b in rank(a) != rank(b) ? rank(a) > rank(b) : a.id < b.id }
+    }
+
+    /// Players who may drive the menu cursor, highest priority first (the main player wins it).
+    private var controllers: [Player] {
+        let main = mainPlayer
+        var list = activePlayers
+        list.sort { a, b in rank(a) != rank(b) ? rank(a) > rank(b) : a.id < b.id }
+        if let m = main, let i = list.firstIndex(where: { $0.id == m.id }) {
+            let first = list.remove(at: i)
+            list.insert(first, at: 0)
+        }
+        return list
+    }
+
+    // MARK: - Keeping the right person on the right score
+    //
+    // The game follows bodies, and body tracking can swap two people who cross paths. Without a check,
+    // the next snapshot gives one player's points to the other. So at each snapshot (and quietly between
+    // rounds) the face model checks who is who and swaps the tracks back. Nothing is shown on screen:
+    // the profile picture simply stays above the right person.
+
+    private var lastIdentityScan: Double = 0
+    private var identityBusy = false
+
+    /// Each playing person's face references: their profile's signatures plus faces seen this session.
+    private func identityRefs() -> [Int: [[Float]]] {
+        var refs: [Int: [[Float]]] = [:]
+        for p in activePlayers {
+            var list = setupPrints[p.id] ?? []
+            if let prof = ProfileStore.shared.profile(p.profileID) { list += prof.signatures }
+            if !list.isEmpty { refs[p.id] = list }
+        }
+        return refs
+    }
+
+    /// Between rounds: if two tracks have swapped people, swap them back.
+    private func identityScan(_ now: Double) {
+        lastIdentityScan = now
+        guard !identityBusy, let image = liveFrame, FaceRecognizer.shared.isAvailable else { return }
+        let refs = identityRefs()
+        guard refs.count >= 2 else { return }
+        var poses: [Int: Pose] = [:]
+        for p in activePlayers { if let pose = p.pose { poses[p.id] = pose } }
+        guard poses.count >= 2 else { return }
+        identityBusy = true
+        faceQueue.async {
+            let faces = VisionJobs.faceSignatures(image: image, poses: poses)
+            let swaps = IdentityCheck.swaps(faces: faces, refs: refs)
+            DispatchQueue.main.async {
+                self.identityBusy = false
+                for (a, b) in swaps { self.tracker.swap(a, b) }
+            }
+        }
+    }
+
     // MARK: - Profiles and face recognition
     //
     // Faces are only used during setup, to match the people in frame to the profiles created ahead of time.
     // When the match starts, each player's profile is locked and the game follows bodies only.
 
-    /// Face prints collected for each player during setup (newest last).
-    private var setupPrints: [Int: [VNFeaturePrintObservation]] = [:]
-    /// Same prints archived, so a guest can be saved as a profile later.
-    private(set) var guestPrints: [Int: [Data]] = [:]
+    /// Face signatures collected for each player during setup (newest last). Also used to save a guest
+    /// as a profile, and as each player's own face reference for snapshot checks.
+    private var setupPrints: [Int: [[Float]]] = [:]
     /// Players whose profile the host picked by hand on the phone; never changed automatically.
     @Published private(set) var manualProfiles: Set<Int> = []
     /// Players whose match has held steady for long enough to stop re-checking.
@@ -403,12 +478,10 @@ final class GameEngine: ObservableObject {
         guard phase == .setup else { return }
         for f in finds {
             guard let i = players.firstIndex(where: { $0.id == f.playerID }) else { continue }
-            if let data = f.print, let obs = VisionJobs.unarchivePrint(data) {
-                setupPrints[f.playerID, default: []].append(obs)
-                if setupPrints[f.playerID]!.count > 8 { setupPrints[f.playerID]!.removeFirst() }
-                var list = guestPrints[f.playerID] ?? []
-                list.append(data)
-                guestPrints[f.playerID] = Array(list.suffix(4))
+            if let sig = f.signature {
+                var list = setupPrints[f.playerID] ?? []
+                list.append(sig)
+                setupPrints[f.playerID] = Array(list.suffix(8))
             }
             let q = f.quality + bonus
             if players[i].profileID == nil, q > players[i].avatarQuality {
@@ -429,14 +502,14 @@ final class GameEngine: ObservableObject {
         let open = players.filter { !fixed.contains($0.id) && (setupPrints[$0.id]?.count ?? 0) >= 3 }
         guard !open.isEmpty else { return }
 
-        var pairs: [(cost: Float, player: Int, profile: Profile)] = []
+        var pairs: [(score: Float, player: Int, profile: Profile)] = []
         for p in open {
-            let prints = setupPrints[p.id] ?? []
+            let sigs = setupPrints[p.id] ?? []
             for prof in store.profiles where !taken.contains(prof.id) {
-                if let c = store.cost(prints, to: prof), c <= ProfileStore.matchThreshold { pairs.append((c, p.id, prof)) }
+                if let sim = store.similarity(sigs, to: prof), sim >= ProfileStore.matchThreshold { pairs.append((sim, p.id, prof)) }
             }
         }
-        pairs.sort { $0.cost < $1.cost }
+        pairs.sort { $0.score > $1.score }
         var usedPlayers = Set<Int>(), usedProfiles = taken
         var result: [Int: Profile] = [:]
         for pair in pairs where !usedPlayers.contains(pair.player) && !usedProfiles.contains(pair.profile.id) {
@@ -489,35 +562,37 @@ final class GameEngine: ObservableObject {
         if let pid = profileID, let prof = ProfileStore.shared.profiles.first(where: { $0.id == pid }) {
             greeted.insert(prof.id)
             assign(prof, to: i)
-            // A confirmed match is a good print to learn from.
-            if let last = guestPrints[playerID]?.last { ProfileStore.shared.learn(pid, print: last) }
+            // A confirmed match is a good face to learn from.
+            if let last = setupPrints[playerID]?.last { ProfileStore.shared.learn(pid, signature: last) }
         } else {
             clearProfile(i)
         }
     }
 
     /// Profile creation: takes a full-resolution photo with the game camera and finds the face in it.
-    func captureProfileShot(_ done: @escaping (VisionJobs.ProfileShot?, Data?) -> Void) {
+    func captureProfileShot(_ done: @escaping (VisionJobs.ProfileShot?, [Float]?) -> Void) {
         let frame = liveFrame
         camera.capturePhoto { [weak self] image in
             guard let self else { return }
             self.faceQueue.async {
                 let shot = image.flatMap { VisionJobs.profileShot(image: $0) }
-                // A second print from the video frame helps recognition under game conditions.
-                let extra = frame.flatMap { VisionJobs.profileShot(image: $0) }?.print
+                // A second signature from the video frame helps recognition under game conditions.
+                let extra = frame.flatMap { VisionJobs.profileShot(image: $0) }?.signature
                 DispatchQueue.main.async { done(shot, extra) }
             }
         }
     }
 
-    /// Saves a guest from this session as a profile, using their portrait and face prints.
+    /// Saves a guest from this session as a profile, using their portrait and face signatures.
     func saveGuest(_ playerID: Int, name: String) {
         guard let i = players.firstIndex(where: { $0.id == playerID }), let avatar = players[i].avatar else { return }
-        let profile = ProfileStore.shared.add(name: name, photo: avatar, prints: guestPrints[playerID] ?? [])
+        let profile = ProfileStore.shared.add(name: name, photo: avatar, signatures: guestSignatures(playerID))
         players[i].profileID = profile.id
         players[i].profileName = profile.name
-        guestPrints[playerID] = nil
     }
+
+    /// The face signatures collected for a player this session (for saving guests).
+    func guestSignatures(_ playerID: Int) -> [[Float]] { setupPrints[playerID] ?? [] }
 
     /// Updates names after a profile is renamed in settings.
     func refreshProfileNames() {
@@ -625,7 +700,7 @@ final class GameEngine: ObservableObject {
 
     private func updateMenu(_ now: Double) {
         // T-pose on the stage screen goes back to the game list.
-        if showingStages, let host = activePlayers.first, fired(.tPose, host, hold: 1.0) {
+        if showingStages, let host = mainPlayer, fired(.tPose, host, hold: 1.0) {
             closeStages()
             return
         }
@@ -633,7 +708,9 @@ final class GameEngine: ObservableObject {
         if let o = menuOwner, let pose = players.first(where: { $0.id == o })?.pose, Gestures.activeWrist(pose) != nil {
             ownerActiveAt = now
         } else if menuOwner == nil || now - ownerActiveAt > 1.5 {
-            menuOwner = activePlayers.first(where: { $0.pose.flatMap(Gestures.raisedWrist) != nil })?.id
+            // The main player wins the cursor; others can use it while higher-priority players are idle.
+            let drivers = controllers
+            menuOwner = drivers.first(where: { $0.pose.flatMap(Gestures.raisedWrist) != nil })?.id
             smoothCursor = nil
             if menuOwner != nil { ownerActiveAt = now }
         }
@@ -669,7 +746,6 @@ final class GameEngine: ObservableObject {
         lastPhotoAt = 0
         tracker.reset()
         players = []
-        guestPrints = [:]
         setupPrints = [:]
         manualProfiles = []
         settledProfiles = []
@@ -760,13 +836,27 @@ final class GameEngine: ObservableObject {
         let needsOutlines = mode.needsOutlines
         let needsFaces = mode.needsFaces
         let mode = self.mode
+        let refs = FaceRecognizer.shared.isAvailable && poses.count >= 2 ? identityRefs() : [:]
         judging = true
         judgeQueue.async {
+            // Make sure each pose belongs to the right person before scoring it.
+            var poses = poses
+            var swaps: [(Int, Int)] = []
+            if refs.count >= 2 {
+                let faces = VisionJobs.faceSignatures(image: image, poses: poses)
+                swaps = IdentityCheck.swaps(faces: faces, refs: refs)
+                for (x, y) in swaps {
+                    let px = poses[x]
+                    poses[x] = poses[y]
+                    poses[y] = px
+                }
+            }
             let outlines = needsOutlines ? VisionJobs.personOutlines(image: image, poses: poses) : [:]
             let faces = needsFaces ? VisionJobs.readFaces(image: image, poses: poses) : [:]
             DispatchQueue.main.async {
                 guard self.judging else { return }
                 self.judging = false
+                for (x, y) in swaps { self.tracker.swap(x, y) }
                 if needsFaces { mode.setFaces(faces) }
                 self.finishJudging(outlines: outlines, poses: poses, image: image)
             }
@@ -925,10 +1015,23 @@ final class GameEngine: ObservableObject {
 
     // MARK: - Host controls
 
-    func pause() {
+    static let pauseHold = 2.0
+    /// Who paused (shown on the pause screen so everyone knows why the game stopped).
+    @Published private(set) var pausedBy: String?
+
+    func pause(by who: String = "the phone") {
         guard phase.inRound, !isPaused else { return }
         isPaused = true
+        pausedBy = who
         pausedAt = CACurrentMediaTime()
+        SoundFX.shared.chime()
+        if settings.announcer { SoundFX.shared.say("Paused") }
+    }
+
+    /// How far the main player is through the pause gesture (0...1), for the on-screen "Pausing" meter.
+    var pauseProgress: Double {
+        guard !isPaused, [Phase.reveal, .scoreboard, .modeIntro].contains(phase), let host = mainPlayer else { return 0 }
+        return holdProgress(.armsCrossed, player: host.id, hold: Self.pauseHold)
     }
 
     func resume() {
@@ -952,7 +1055,7 @@ final class GameEngine: ObservableObject {
         DispatchQueue.main.async { OrientationLock.refresh() }
     }
 
-    func togglePause() { isPaused ? resume() : pause() }
+    func togglePause() { isPaused ? resume() : pause(by: "the phone") }
 
     func skip() {
         switch phase {

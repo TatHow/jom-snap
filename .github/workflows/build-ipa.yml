@@ -68,6 +68,8 @@ jobs:
           grep -E "\*\* BUILD (SUCCEEDED|FAILED)" build.log || true
           # A failed compile can still leave an .app folder with only resources in it, so check for the binary.
           test -x build/Build/Products/Release-iphoneos/JomSnap.app/JomSnap
+          # The face-recognition model must be compiled into the app, or profiles silently stop matching.
+          test -d build/Build/Products/Release-iphoneos/JomSnap.app/FaceEmbedder.mlmodelc
 
       - name: Show compile errors
         if: failure()

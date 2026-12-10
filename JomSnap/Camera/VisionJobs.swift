@@ -66,8 +66,8 @@ enum VisionJobs {
         let playerID: Int
         let quality: Float
         let avatar: CGImage
-        /// Face fingerprint for recognizing saved profiles (archived VNFeaturePrintObservation).
-        var print: Data?
+        /// Face signature from the face-recognition model, for matching saved profiles (nil if no model).
+        var signature: [Float]?
     }
 
     /// Finds faces, matches them to players by nose position, scores sharpness, and makes cartoon avatars.
@@ -81,12 +81,13 @@ enum VisionJobs {
         let quality = VNDetectFaceCaptureQualityRequest()
         quality.inputFaceObservations = faces
         try? handler.perform([quality])
-        let scored = quality.results ?? faces
+        let scored = withLandmarks(quality.results ?? faces, handler: handler)
 
         var finds: [FaceFind] = []
         var used = Set<Int>()
         let W = CGFloat(image.width), H = CGFloat(image.height)
-        for face in scored {
+        for item in scored {
+            let face = item.face
             let bb = face.boundingBox
             let rect = CGRect(x: bb.minX, y: 1 - bb.maxY, width: bb.width, height: bb.height)
             let grown = rect.insetBy(dx: -rect.width * 0.4, dy: -rect.height * 0.4)
@@ -99,49 +100,66 @@ enum VisionJobs {
             crop = crop.intersection(CGRect(x: 0, y: 0, width: W, height: H)).integral
             guard crop.width > 8, crop.height > 8, let cropped = image.cropping(to: crop) else { continue }
             let avatar = portrait(cropped) ?? cropped
-            let fp = facePrint(image: image, faceRect: rect)
-            finds.append(FaceFind(playerID: pid, quality: face.faceCaptureQuality ?? 0.1, avatar: avatar, print: fp))
+            let sig = FaceRecognizer.shared.signature(image: image, face: face)
+            finds.append(FaceFind(playerID: pid, quality: item.quality ?? 0.1, avatar: avatar, signature: sig))
         }
         return finds
     }
 
     // MARK: Face recognition for profiles
 
-    /// A fingerprint of one face: a tight, square crop run through Vision's image feature print.
-    /// `faceRect` is normalized with a top-left origin. Distances between prints say how alike two faces look.
-    static func facePrint(image: CGImage, faceRect rect: CGRect) -> Data? {
-        let W = CGFloat(image.width), H = CGFloat(image.height)
-        let side = max(rect.width * W, rect.height * H) * 1.15
-        var crop = CGRect(x: rect.midX * W - side / 2, y: rect.midY * H - side / 2, width: side, height: side)
-        crop = crop.intersection(CGRect(x: 0, y: 0, width: W, height: H)).integral
-        guard crop.width >= 40, crop.height >= 40, let face = image.cropping(to: crop) else { return nil }
-        let request = VNGenerateImageFeaturePrintRequest()
-        request.imageCropAndScaleOption = .scaleFill
-        let handler = VNImageRequestHandler(cgImage: face, orientation: .up, options: [:])
-        do { try handler.perform([request]) } catch { return nil }
-        guard let obs = request.results?.first else { return nil }
-        return try? NSKeyedArchiver.archivedData(withRootObject: obs, requiringSecureCoding: true)
+    /// Adds eye landmarks to faces (used to straighten tilted faces before recognition),
+    /// keeping each face's capture-quality score from the input.
+    static func withLandmarks(_ faces: [VNFaceObservation], handler: VNImageRequestHandler) -> [(face: VNFaceObservation, quality: Float?)] {
+        let lm = VNDetectFaceLandmarksRequest()
+        lm.inputFaceObservations = faces
+        try? handler.perform([lm])
+        let out = lm.results ?? []
+        var pairs: [(face: VNFaceObservation, quality: Float?)] = []
+        for (i, f) in faces.enumerated() {
+            let withMarks: VNFaceObservation = (out.count == faces.count) ? out[i] : f
+            pairs.append((face: withMarks, quality: f.faceCaptureQuality))
+        }
+        return pairs
     }
 
-    static func unarchivePrint(_ data: Data) -> VNFeaturePrintObservation? {
-        try? NSKeyedUnarchiver.unarchivedObject(ofClass: VNFeaturePrintObservation.self, from: data)
-    }
-
-    /// Distance between two face prints (smaller = more alike), or nil if they can't be compared.
-    static func distance(_ a: Data, _ b: Data) -> Float? {
-        guard let x = unarchivePrint(a), let y = unarchivePrint(b) else { return nil }
-        var d: Float = 0
-        do { try x.computeDistance(&d, to: y) } catch { return nil }
-        return d
+    /// Face signatures for each player in a frame (by head position), for checking who is who at the snapshot.
+    static func faceSignatures(image: CGImage, poses: [Int: Pose]) -> [Int: [Float]] {
+        guard FaceRecognizer.shared.isAvailable, !poses.isEmpty else { return [:] }
+        let handler = VNImageRequestHandler(cgImage: image, orientation: .up, options: [:])
+        let lm = VNDetectFaceLandmarksRequest()
+        do { try handler.perform([lm]) } catch { return [:] }
+        guard let faces = lm.results, !faces.isEmpty else { return [:] }
+        var out: [Int: [Float]] = [:]
+        var used = Set<Int>()
+        for (pid, pose) in poses.sorted(by: { $0.key < $1.key }) {
+            guard let head = pose.head else { continue }
+            var bestIndex: Int?
+            var bestDist = CGFloat.greatestFiniteMagnitude
+            for (i, f) in faces.enumerated() where !used.contains(i) {
+                let d = hypot(f.boundingBox.midX - head.x, (1 - f.boundingBox.midY) - head.y)
+                if d < bestDist { bestDist = d; bestIndex = i }
+            }
+            guard let bestIndex else { continue }
+            let face = faces[bestIndex]
+            let bb = face.boundingBox
+            let rect = CGRect(x: bb.minX, y: 1 - bb.maxY, width: bb.width, height: bb.height)
+            // The face must actually be this player's head, and big enough to recognize.
+            guard rect.insetBy(dx: -rect.width * 0.5, dy: -rect.height * 0.5).contains(head),
+                  bb.width * CGFloat(image.width) >= 40 else { continue }
+            used.insert(bestIndex)
+            if let sig = FaceRecognizer.shared.signature(image: image, face: face) { out[pid] = sig }
+        }
+        return out
     }
 
     struct ProfileShot {
         let photo: CGImage
-        let print: Data
+        let signature: [Float]
         let quality: Float
     }
 
-    /// For creating a profile: finds the biggest, clearest face in a photo and returns a portrait and its print.
+    /// For creating a profile: finds the biggest, clearest face in a photo and returns a portrait and its signature.
     static func profileShot(image: CGImage) -> ProfileShot? {
         let handler = VNImageRequestHandler(cgImage: image, orientation: .up, options: [:])
         let rects = VNDetectFaceRectanglesRequest()
@@ -150,16 +168,17 @@ enum VisionJobs {
         let quality = VNDetectFaceCaptureQualityRequest()
         quality.inputFaceObservations = faces
         try? handler.perform([quality])
-        let scored = quality.results ?? faces
-        guard let face = scored.max(by: { $0.boundingBox.width < $1.boundingBox.width }) else { return nil }
+        let scored = withLandmarks(quality.results ?? faces, handler: handler)
+        guard let item = scored.max(by: { $0.face.boundingBox.width < $1.face.boundingBox.width }) else { return nil }
+        let face = item.face
         let bb = face.boundingBox
         let rect = CGRect(x: bb.minX, y: 1 - bb.maxY, width: bb.width, height: bb.height)
         let W = CGFloat(image.width), H = CGFloat(image.height)
         let side = max(rect.width * W, rect.height * H) * 1.7
         var crop = CGRect(x: rect.midX * W - side / 2, y: rect.midY * H - side / 2, width: side, height: side)
         crop = crop.intersection(CGRect(x: 0, y: 0, width: W, height: H)).integral
-        guard let cropped = image.cropping(to: crop), let fp = facePrint(image: image, faceRect: rect) else { return nil }
-        return ProfileShot(photo: portrait(cropped) ?? cropped, print: fp, quality: face.faceCaptureQuality ?? 0.3)
+        guard let cropped = image.cropping(to: crop), let sig = FaceRecognizer.shared.signature(image: image, face: face) else { return nil }
+        return ProfileShot(photo: portrait(cropped) ?? cropped, signature: sig, quality: item.quality ?? 0.3)
     }
 
     /// One player's face at the snapshot: how open the mouth and each eye are, and the head angles.

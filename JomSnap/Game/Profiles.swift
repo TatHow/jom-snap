@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 import Vision
 
-/// A saved player: name, color, profile picture and face prints used to recognize them in frame.
+/// A saved player: name, color, profile picture and face signatures used to recognize them in frame.
 /// Profiles are opt-in and stay on this iPhone (Application Support), never uploaded.
 struct Profile: Codable, Identifiable, Equatable {
     let id: UUID
@@ -10,24 +10,32 @@ struct Profile: Codable, Identifiable, Equatable {
     var colorIndex: Int
     /// JPEG of the profile picture.
     var photo: Data
-    /// Archived Vision feature prints of the face, newest last (a few angles and lighting conditions).
+    /// Old (1.7.0) Vision feature prints. No longer used; kept so older saved files still load.
     var prints: [Data]
     var created: Date
+    /// Face signatures from the face-recognition model, profile photo first (a few angles and lighting).
+    /// Optional so profiles saved by 1.7.0 still decode; those are rebuilt from the photo on launch.
+    var embeddings: [[Float]]?
 
     var image: CGImage? { UIImage(data: photo)?.cgImage }
     var color: Color { PlayerPalette.color(colorIndex) }
+    var signatures: [[Float]] { embeddings ?? [] }
 }
 
 final class ProfileStore: ObservableObject {
     static let shared = ProfileStore()
 
+    /// Saved profiles in priority order (first = highest). The highest-priority person in frame is the
+    /// main player, who runs the game with gestures. Reordered by drag and drop on the Profiles screen.
     @Published private(set) var profiles: [Profile] = []
 
-    /// How alike a player's face prints must be to a profile's (feature-print distance) to count as a match.
-    /// Matching is a best overall pairing between the people in frame and the saved profiles, so this
-    /// only rules out clear strangers. Tune on device: lower is stricter.
-    static let matchThreshold: Float = 0.75
-    private static let maxPrints = 8
+    /// Cosine similarity a player's face must reach to pair with a profile at setup. Matching is a best
+    /// overall pairing between the people in frame and the saved profiles, so this only rules out strangers.
+    /// The model gives about 0.6 to 0.9 for the same person and under 0.35 for different people.
+    static let matchThreshold: Float = 0.45
+    /// Stricter bar for fixing who is who at a snapshot: the face must clearly be this profile.
+    static let sureThreshold: Float = 0.6
+    private static let maxSignatures = 10
 
     private let url: URL = {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -39,35 +47,39 @@ final class ProfileStore: ObservableObject {
         if let data = try? Data(contentsOf: url), let list = try? JSONDecoder().decode([Profile].self, from: data) {
             profiles = list
         }
+        upgradeOldProfiles()
     }
 
-    /// Unarchived prints per profile, so matching doesn't decode the same data every frame.
-    private var cache: [UUID: [VNFeaturePrintObservation]] = [:]
-
-    private func observations(_ p: Profile) -> [VNFeaturePrintObservation] {
-        if let c = cache[p.id], c.count == p.prints.count { return c }
-        let obs = p.prints.compactMap(VisionJobs.unarchivePrint)
-        cache[p.id] = obs
-        return obs
-    }
-
-    /// How unlike a profile a set of face prints is: for each print, the distance to the profile's closest
-    /// print, then the median. Nil if nothing can be compared.
-    func cost(_ prints: [VNFeaturePrintObservation], to profile: Profile) -> Float? {
-        let refs = observations(profile)
-        guard !refs.isEmpty, !prints.isEmpty else { return nil }
-        var ds: [Float] = []
-        for x in prints {
-            var best = Float.greatestFiniteMagnitude
-            for y in refs {
-                var d: Float = 0
-                if (try? x.computeDistance(&d, to: y)) != nil { best = min(best, d) }
-            }
-            if best < .greatestFiniteMagnitude { ds.append(best) }
+    /// How alike a set of face signatures is to a profile: for each signature, the similarity to the profile's
+    /// closest one, then the median (steady against one bad frame). Higher is better; nil if nothing to compare.
+    func similarity(_ sigs: [[Float]], to profile: Profile) -> Float? {
+        let refs = profile.signatures
+        guard !refs.isEmpty, !sigs.isEmpty else { return nil }
+        var best: [Float] = []
+        for x in sigs {
+            var top: Float = -1
+            for y in refs { top = max(top, FaceRecognizer.similarity(x, y)) }
+            best.append(top)
         }
-        guard !ds.isEmpty else { return nil }
-        ds.sort()
-        return ds[ds.count / 2]
+        best.sort()
+        return best[best.count / 2]
+    }
+
+    /// Profiles saved by 1.7.0 only have old Vision prints. Rebuild their signatures from the saved photo
+    /// so they work with the new model without anyone re-taking their picture.
+    private func upgradeOldProfiles() {
+        let todo = profiles.filter { $0.signatures.isEmpty }
+        guard !todo.isEmpty else { return }
+        DispatchQueue.global(qos: .utility).async {
+            guard FaceRecognizer.shared.isAvailable else { return }
+            var found: [UUID: [Float]] = [:]
+            for p in todo {
+                if let img = p.image, let shot = VisionJobs.profileShot(image: img) { found[p.id] = shot.signature }
+            }
+            DispatchQueue.main.async {
+                for (id, sig) in found { self.learn(id, signature: sig) }
+            }
+        }
     }
 
     private func save() {
@@ -76,13 +88,14 @@ final class ProfileStore: ObservableObject {
     }
 
     @discardableResult
-    func add(name: String, photo: CGImage, prints: [Data]) -> Profile {
+    func add(name: String, photo: CGImage, signatures: [[Float]]) -> Profile {
         let jpeg = UIImage(cgImage: photo).jpegData(compressionQuality: 0.85) ?? Data()
         let used = Set(profiles.map(\.colorIndex))
         let color = (0..<PlayerPalette.colors.count).first { !used.contains($0) } ?? profiles.count % PlayerPalette.colors.count
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let p = Profile(id: UUID(), name: trimmed.isEmpty ? "Player \(profiles.count + 1)" : String(trimmed.prefix(14)),
-                        colorIndex: color, photo: jpeg, prints: Array(prints.suffix(Self.maxPrints)), created: Date())
+                        colorIndex: color, photo: jpeg, prints: [], created: Date(),
+                        embeddings: Array(signatures.prefix(Self.maxSignatures)))
         profiles.append(p)
         save()
         return p
@@ -96,10 +109,16 @@ final class ProfileStore: ObservableObject {
         save()
     }
 
-    func updatePhoto(_ id: UUID, photo: CGImage, print: Data?) {
-        guard let i = profiles.firstIndex(where: { $0.id == id }) else { return }
-        profiles[i].photo = UIImage(cgImage: photo).jpegData(compressionQuality: 0.85) ?? profiles[i].photo
-        if let print { learn(id, print: print) } else { save() }
+    /// Drag and drop on the Profiles screen: changes who has priority as main player.
+    func move(fromOffsets source: IndexSet, toOffset destination: Int) {
+        profiles.move(fromOffsets: source, toOffset: destination)
+        save()
+    }
+
+    /// 0 is the highest priority. Nil for guests.
+    func priority(of id: UUID?) -> Int? {
+        guard let id else { return nil }
+        return profiles.firstIndex { $0.id == id }
     }
 
     func delete(_ ids: Set<UUID>) {
@@ -112,34 +131,19 @@ final class ProfileStore: ObservableObject {
         try? FileManager.default.removeItem(at: url)
     }
 
-    /// Adds a fresh print so recognition keeps up with new haircuts, glasses and lighting.
-    func learn(_ id: UUID, print: Data) {
+    /// Adds a fresh signature so recognition keeps up with new haircuts, glasses and lighting.
+    /// The first one (from the profile photo) is always kept as an anchor.
+    func learn(_ id: UUID, signature: [Float]) {
         guard let i = profiles.firstIndex(where: { $0.id == id }) else { return }
-        profiles[i].prints.append(print)
-        if profiles[i].prints.count > Self.maxPrints { profiles[i].prints.removeFirst(profiles[i].prints.count - Self.maxPrints) }
+        var list = profiles[i].signatures
+        list.append(signature)
+        if list.count > Self.maxSignatures { list.remove(at: 1) }
+        profiles[i].embeddings = list
         save()
     }
 
-    struct Match {
-        let profile: Profile
-        let distance: Float
-    }
-
-    /// The saved profile this face belongs to, if any is a clear match.
-    /// `excluding` skips profiles already given to other players in this match.
-    func match(print: Data, excluding: Set<UUID> = []) -> Match? {
-        var scored: [(Profile, Float)] = []
-        for p in profiles where !excluding.contains(p.id) {
-            let ds = p.prints.compactMap { VisionJobs.distance(print, $0) }.sorted()
-            guard let best = ds.first else { continue }
-            // Average of the two closest prints is steadier than the single best.
-            let d = ds.count >= 2 ? (ds[0] + ds[1]) / 2 : best
-            scored.append((p, d))
-        }
-        scored.sort { $0.1 < $1.1 }
-        guard let first = scored.first, first.1 <= Self.matchThreshold else { return nil }
-        // Must clearly beat the runner-up, so look-alikes don't swap.
-        if scored.count >= 2 && scored[1].1 - first.1 < 0.06 { return nil }
-        return Match(profile: first.0, distance: first.1)
+    func profile(_ id: UUID?) -> Profile? {
+        guard let id else { return nil }
+        return profiles.first { $0.id == id }
     }
 }

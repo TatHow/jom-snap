@@ -389,7 +389,7 @@ struct ModeIntroCard: View {
             Text("HOW TO PLAY").font(Theme.font(18 * scale, .black)).foregroundStyle(Theme.navy.opacity(0.5))
             step(1, kind.howTo, icon: "figure.wave")
             step(2, kind.scoring, icon: "star.fill")
-            step(3, "Hands on head pauses · T-pose skips", icon: "hand.raised.fill")
+            step(3, "Crown player: cross arms 2 s to pause · T-pose skips", icon: "crown.fill")
         }
         .padding(28 * scale)
         .frame(maxWidth: 640 * scale, alignment: .leading)

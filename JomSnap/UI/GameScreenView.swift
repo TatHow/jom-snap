@@ -60,7 +60,8 @@ struct GameCanvas: View {
             hud
             SplashLayer(engine: engine, scale: scale)
             phaseOverlay
-            if engine.isPaused { PausedOverlay(scale: scale) }
+            PausingMeter(engine: engine, scale: scale)
+            if engine.isPaused { PausedOverlay(by: engine.pausedBy, scale: scale) }
             Color.white.opacity(engine.flash).allowsHitTesting(false)
             if let toast = engine.toast {
                 Text(toast)
@@ -349,14 +350,14 @@ struct PlayerTagsLayer: View {
     let size: CGSize
     let scale: CGFloat
 
-    private var visible: Bool { [Phase.setup, .telegraph, .live].contains(engine.phase) }
+    private var visible: Bool { [Phase.setup, .modeIntro, .telegraph, .live].contains(engine.phase) }
 
     var body: some View {
         ZStack {
             if visible {
                 ForEach(engine.players.filter { !$0.isAway }) { p in
                     if let head = p.pose?.head {
-                        PlayerTag(player: p, scale: scale)
+                        PlayerTag(player: p, isMain: engine.mainPlayer?.id == p.id, scale: scale)
                             .position(tagPoint(head, pose: p.pose))
                     }
                 }
@@ -375,10 +376,18 @@ struct PlayerTagsLayer: View {
 
 struct PlayerTag: View {
     let player: Player
+    /// The main player (runs the game with gestures) wears a crown, so everyone knows who's in charge.
+    var isMain = false
     let scale: CGFloat
 
     var body: some View {
         VStack(spacing: 2 * scale) {
+            if isMain {
+                Image(systemName: "crown.fill")
+                    .font(.system(size: 24 * scale, weight: .black))
+                    .foregroundStyle(Theme.sun)
+                    .shadow(color: Theme.navy.opacity(0.6), radius: 0, x: 0, y: 2 * scale)
+            }
             AvatarView(player: player, size: 58 * scale)
             Text(player.name)
                 .font(Theme.font(17 * scale, .black))

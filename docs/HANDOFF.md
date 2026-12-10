@@ -2,7 +2,7 @@
 
 Update this file at the end of every session: what changed, what's unverified, and what's next.
 
-## Current state (2026-12-10, v1.7.0 on branch `claude/v1.7-portrait-new-games`)
+## Current state (2026-12-10, 1.7.1 on branch `claude/v1.7-portrait-new-games`, not built yet)
 - Released builds: v1.7.0 (current, built from this branch on 2026-12-10 after Kelvin confirmed) and v1.6.0. The build's cleanup step deleted everything older.
 - Only the `-xcode16` IPA works. The Xcode 26 build has failed since at least v1.6: the type checker timed out on the reveal-label expression in `GameScreenView.swift`, and the workflow hid the failure (`|| true`) and shipped an IPA with no binary. 1.7.1 on this branch splits that expression and makes the workflow fail properly; it still needs to be built after Kelvin confirms. It has not been play-tested on a device yet. The mockups are in the Claude project files under `mockups-v1.7/`.
 
@@ -17,16 +17,21 @@ Update this file at the end of every session: what changed, what's unverified, a
   - Before each game there's a how-to-play screen where every player raises both hands to say they're ready.
 - Profiles:
   - Host panel → Players → Profiles. Create a profile with a name and a 3-2-1 photo from the game camera, rename it, delete it, save a guest from the current session as a profile, or delete all face data.
-  - Recognition compares Vision image feature prints of face crops.
-  - **1.7.1 change (Kelvin's feedback: v1.7.0 kept confusing people).** Faces are used only during setup, to match people to profiles created ahead of time. Each person's prints over several frames are compared to every profile (`ProfileStore.cost`, median distance), and the closest pairs overall win, each profile used once (`GameEngine.matchProfiles`). A match locks after 6 prints. The host can fix any match in the phone's "Who's who" picker, which locks it and teaches the profile that print. Once the match starts there are no face checks at all: the game follows bodies only.
+  - **1.7.1: a real face-recognition model.** `JomSnap/Resources/FaceEmbedder.mlpackage` is FaceNet (facenet-pytorch InceptionResnetV1, VGGFace2 weights), converted by `tools/convert_face_model.py` in the `face-model.yml` workflow (runs on pushes that change the converter, and commits the package). Input: 160x160 RGB face. Output: 512 numbers, compared by cosine similarity (same person about 0.6 to 0.9, strangers under 0.35). `Camera/FaceRecognizer.swift` straightens the face by the eye line, crops it and runs the model. It is not called `FaceEmbedder` because Xcode generates a class with the model's name. The build fails if `FaceEmbedder.mlmodelc` is missing from the app. **Licence:** VGGFace2 is a research dataset; swap the model before any App Store release.
+  - Profiles store `embeddings` (signatures). Profiles saved by 1.7.0 (old Vision feature prints) rebuild their signature from the saved photo on first launch.
+  - Setup matching (Kelvin's rule: profiles are made ahead of time, faces matched only at setup): each person's signatures over several frames vs every profile (`ProfileStore.similarity`, median), best pairs overall win, threshold 0.45, locks after 6 frames. The host can fix a match in "Who's who".
+  - **Fix for "wrong players getting points":** body tracking can swap two people who cross paths. At every snapshot, and about once a second during play, `IdentityCheck.swaps` compares the face at each body with each player's profile and session faces. If a face clearly belongs to another player (similarity ≥ 0.6, beating the runner-up by 0.15), the two tracks are swapped back before scoring. This is silent: no pop-ups or name changes, the profile picture just stays on the right person. Kelvin found visible mid-game face checks confusing, so keep it silent.
   - Each player's profile picture and name float above their head during setup and play (`PlayerTagsLayer`).
+- **Main player and priority (1.7.1, Kelvin).** The Profiles screen is a drag-to-reorder priority list (`ProfileStore.move`; array order = priority). The main player is the highest-priority person in frame, guests below all profiles. A kid becomes main player only when nobody higher is playing. The main player wears a crown over their tag and is the only one who can skip (T-pose), pause, continue from results, or take the menu cursor first.
+- **Pause gesture (1.7.1, Kelvin: "the game pauses and no one knows why").** Old: both hands on head, anyone, any time (fired by accident in poses). New: the main player crosses forearms in an X in front of the chest for 2 s, only between rounds (how-to-play, reveal, scoreboard). A "Pausing..." meter names who is doing it first, and the pause screen says who paused. The phone's Pause button still works any time.
 - Settings key bumped to v6, so settings reset once after updating.
 - The build's release job now keeps only the newest two releases.
 
 ## Unverified / risks
-- Face recognition uses general image feature prints, not a face-identity model. Tune `ProfileStore.matchThreshold` (now 0.75, which only rules out clear strangers) on a device. If it's not reliable enough, bundle a small Core ML face-embedding model.
+- Face model thresholds (`ProfileStore.matchThreshold` 0.45, `sureThreshold` 0.6, `IdentityCheck.margin` 0.15) are from FaceNet's typical numbers, not measured on device. Kids who look alike and faces far from the camera (under ~40 px wide are skipped) are the likely weak spots.
+- `Gestures.armsCrossed` thresholds are untested on a real pose stream.
 - All the new modes' timings and sizes (`unit`, `wf`/`hf`) were tuned on paper. Play-test them in a living room and on the iPhone Duo in portrait.
 
 ## Next
-1. Kelvin play-tests v1.7.0. Then tune thresholds and timings from his feedback.
+1. Build 1.7.1 once Kelvin confirms (mockups: project files `mockups-v1.7.1/`), then Kelvin play-tests. Then tune thresholds and timings from his feedback.
 2. Merge this branch to `main` once Kelvin is happy.

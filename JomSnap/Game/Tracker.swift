@@ -78,7 +78,7 @@ final class Tracker {
 // MARK: - Body gestures
 
 enum BodyGesture: Hashable {
-    case handsUp, handsOnHead, tPose
+    case handsUp, handsOnHead, tPose, armsCrossed
 }
 
 enum Gestures {
@@ -102,11 +102,32 @@ enum Gestures {
         return abs(lw.y - ls.y) < tol && abs(rw.y - rs.y) < tol && abs(lw.x - ls.x) > reach && abs(rw.x - rs.x) > reach
     }
 
+    /// Forearms crossed in a big X in front of the chest (the "time out" sign), used for pause.
+    /// No game asks for this pose, and it has to be held, so it doesn't fire by accident.
+    static func armsCrossed(_ p: Pose) -> Bool {
+        guard let lw = p[.leftWrist], let rw = p[.rightWrist], let ls = p[.leftShoulder], let rs = p[.rightShoulder],
+              let le = p[.leftElbow], let re = p[.rightElbow] else { return false }
+        let h = p.height
+        let shoulderY = (ls.y + rs.y) / 2
+        // Each wrist has crossed past the middle to the other side of the body...
+        let mid = (ls.x + rs.x) / 2
+        let leftSide: CGFloat = ls.x < rs.x ? -1 : 1
+        let lwCrossed = (lw.x - mid) * leftSide < -h * 0.02
+        let rwCrossed = (rw.x - mid) * leftSide > h * 0.02
+        // ...the elbows stay on their own side (so it's an X, not arms hanging down)...
+        let elbowsOut = (le.x - mid) * leftSide > 0 && (re.x - mid) * leftSide < 0
+        // ...and the wrists are up in front of the chest or face, not down at the waist.
+        let wristsHigh = lw.y < shoulderY + h * 0.22 && rw.y < shoulderY + h * 0.22
+            && lw.y > shoulderY - h * 0.25 && rw.y > shoulderY - h * 0.25
+        return lwCrossed && rwCrossed && elbowsOut && wristsHigh
+    }
+
     static func isActive(_ g: BodyGesture, _ p: Pose) -> Bool {
         switch g {
         case .handsUp: return bothHandsUp(p)
         case .handsOnHead: return handsOnHead(p)
         case .tPose: return tPose(p)
+        case .armsCrossed: return armsCrossed(p)
         }
     }
 

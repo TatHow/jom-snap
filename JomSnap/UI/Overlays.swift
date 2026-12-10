@@ -22,6 +22,7 @@ struct MessageCard: View {
 }
 
 struct PausedOverlay: View {
+    var by: String?
     let scale: CGFloat
 
     var body: some View {
@@ -34,9 +35,53 @@ struct PausedOverlay: View {
                     .frame(width: 150 * scale, height: 150 * scale)
                     .background(Circle().fill(Theme.coral).overlay(Circle().stroke(Color.white, lineWidth: 8 * scale)))
                 PillBanner(text: "Paused", size: 60 * scale)
+                if let by {
+                    Text("Paused by \(by)")
+                        .font(Theme.font(30 * scale, .black)).foregroundStyle(Theme.navy)
+                        .padding(.horizontal, 20 * scale).padding(.vertical, 8 * scale)
+                        .background(Capsule().fill(Color.white))
+                }
                 Text("Raise both hands to carry on")
                     .font(Theme.font(28 * scale, .heavy)).foregroundStyle(.white).outlined(Theme.navy.opacity(0.5))
             }
+        }
+    }
+}
+
+/// Shows while the main player holds the pause sign, so nobody is surprised when the game stops,
+/// and the person doing it by accident sees it in time to drop their arms.
+struct PausingMeter: View {
+    @ObservedObject var engine: GameEngine
+    let scale: CGFloat
+
+    var body: some View {
+        let prog = engine.pauseProgress
+        if prog > 0.05, let host = engine.mainPlayer {
+            VStack {
+                HStack(spacing: 12 * scale) {
+                    ZStack {
+                        Circle().stroke(Color.white.opacity(0.35), lineWidth: 7 * scale)
+                        Circle().trim(from: 0, to: prog)
+                            .stroke(Theme.coral, style: StrokeStyle(lineWidth: 7 * scale, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                        Image(systemName: "pause.fill")
+                            .font(.system(size: 20 * scale, weight: .black)).foregroundStyle(.white)
+                    }
+                    .frame(width: 48 * scale, height: 48 * scale)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("Pausing...")
+                            .font(Theme.font(26 * scale, .black)).foregroundStyle(.white)
+                        Text("\(host.name) is crossing arms. Drop them to keep playing.")
+                            .font(Theme.font(16 * scale, .heavy)).foregroundStyle(.white.opacity(0.9))
+                    }
+                }
+                .padding(.horizontal, 22 * scale).padding(.vertical, 12 * scale)
+                .background(Capsule().fill(Theme.navy.opacity(0.85)).overlay(Capsule().stroke(Theme.coral, lineWidth: 4 * scale)))
+                .padding(.top, 110 * scale)
+                Spacer()
+            }
+            .allowsHitTesting(false)
+            .transition(.opacity)
         }
     }
 }
