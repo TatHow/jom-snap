@@ -17,6 +17,8 @@ Update this file at the end of every session: what changed, what's unverified, a
 - **New app icon** (Kelvin): Kenney's fox stepping out of a tilted polaroid with two stars, over the party gradient, rendered as one 3D scene (`tools/art/`).
 - **Title fits any screen shape** (iPhone Duo was cut off), and the upright title no longer hides "PARTY GAME!" behind the fox.
 - **"Too close!" hint** on staging when a big face shows but no body is tracked (`checkTooClose`).
+- **Skeleton lines no longer freeze** (found in the 1.9 screenshots): the overlay canvas only held the engine, so SwiftUI saw nothing new and kept an old picture (the results screen showed the staging pose, or nothing). `GameCanvas.overlayCanvas` now gathers the skeletons outside the canvas each frame (30 a second). Probably frozen in earlier versions too, mid-game included.
+- **Upright header clears the Dynamic Island:** on staging and results the pill drops under "Jom Snap!", below the phone's top cutout (`ScreenHeader`, `EnvironmentValues.topCutout` read from the safe area in `GameScreenView`). Upright results put the winner right above the scores, clear of the head tags.
 - **Screenshot job:** scenes `title|staging|results|players|settings`, plus `-JomSnapDemoAspect <w/h>` to letterbox to another screen shape (1.42 is the iPhone Duo). Artifact downloads come from rotating hosts (`productionresultssa0` to `sa19.blob.core.windows.net`); all are allowed in the cloud environment now.
 
 ## Unverified in 1.9.0

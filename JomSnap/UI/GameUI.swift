@@ -7,11 +7,53 @@ private struct PortraitLayoutKey: EnvironmentKey {
     static let defaultValue = false
 }
 
+private struct TopCutoutKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 0
+}
+
 extension EnvironmentValues {
     /// The game screen is upright (tabletop mode held in portrait).
     var portraitLayout: Bool {
         get { self[PortraitLayoutKey.self] }
         set { self[PortraitLayoutKey.self] = newValue }
+    }
+
+    /// How far the phone's Dynamic Island or notch reaches down from the top edge, in points (0 on the TV).
+    var topCutout: CGFloat {
+        get { self[TopCutoutKey.self] }
+        set { self[TopCutoutKey.self] = newValue }
+    }
+}
+
+/// "Jom Snap!" with a pill saying where you are, at the top left of the staging and results screens.
+/// Upright, the pill drops under the title, below the Dynamic Island or notch, so it can't be hidden.
+struct ScreenHeader: View {
+    let text: String
+    let scale: CGFloat
+    @Environment(\.portraitLayout) private var portrait
+    @Environment(\.topCutout) private var cutout
+
+    var body: some View {
+        if portrait {
+            ZStack(alignment: .topLeading) {
+                title.padding(.top, 16 * scale)
+                // The safe area reaches a little past the cutout itself, so 6 points less still clears it.
+                PillBanner(text: text, size: 22 * scale)
+                    .padding(.top, max(72 * scale, cutout - 6))
+            }
+        } else {
+            HStack(spacing: 12 * scale) {
+                title
+                PillBanner(text: text, size: 22 * scale)
+            }
+            .padding(.top, 16 * scale)
+        }
+    }
+
+    private var title: some View {
+        Text("Jom Snap!")
+            .font(Theme.font(44 * scale, .black)).foregroundStyle(Theme.sun)
+            .outlined(Theme.navy, width: 2.5 * scale)
     }
 }
 
@@ -153,9 +195,8 @@ struct StagingOverlay: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            header
+            ScreenHeader(text: headerText, scale: scale)
                 .padding(.leading, 24 * scale)
-                .padding(.top, 16 * scale)
 
             if engine.showingStages {
                 ForEach(Array(stages.enumerated()), id: \.element) { i, stage in
@@ -201,14 +242,10 @@ struct StagingOverlay: View {
         .animation(Theme.bounce, value: engine.menuPage)
     }
 
-    private var header: some View {
-        HStack(spacing: 12 * scale) {
-            Text("Jom Snap!")
-                .font(Theme.font(44 * scale, .black)).foregroundStyle(Theme.sun)
-                .outlined(Theme.navy, width: 2.5 * scale)
-            PillBanner(text: engine.showingStages ? "Dodge & Grab: pick a stage" : "Pick a game · \(engine.menuPage + 1)/\(MenuPages.pageCount(engine.menuTotal, portrait: portrait))",
-                       size: 22 * scale)
-        }
+    private var headerText: String {
+        if engine.showingStages { return "Dodge & Grab: pick a stage" }
+        let pages = MenuPages.pageCount(engine.menuTotal, portrait: portrait)
+        return "Pick a game · \(engine.menuPage + 1)/\(pages)"
     }
 
     private func arrow(_ d: Int) -> some View {

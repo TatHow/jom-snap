@@ -87,6 +87,10 @@ jobs:
             # The simulator saves the screen the way the phone is held upright; turn landscape shots around.
             if [ "$3" = "NO" ]; then sips -r 270 "shots/$1.png" >/dev/null; fi
           }
+          # The very first launch adds the sample players, which is slow in the simulator and left the first
+          # shot blank, so warm up once and throw that picture away.
+          shot 00-warmup title NO 20
+          rm -f shots/00-warmup.png
           shot 01-title-landscape title NO 8
           shot 02-title-portrait title YES 8
           shot 03-title-duo-landscape title NO 8 1.42

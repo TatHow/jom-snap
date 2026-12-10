@@ -201,9 +201,8 @@ struct ResultsOverlay: View {
             if engine.heat == 0 {
                 ConfettiView().opacity(0.85).allowsHitTesting(false)
             }
-            header
+            ScreenHeader(text: "Final scores · " + (engine.isParty ? "Party Mode" : engine.modeTitle), scale: scale)
                 .padding(.leading, 24 * scale)
-                .padding(.top, 16 * scale)
 
             ForEach(Array(choices.enumerated()), id: \.element) { i, choice in
                 let r = MenuLayout.rect(i, count: choices.count, portrait: portrait)
@@ -214,13 +213,22 @@ struct ResultsOverlay: View {
                     .onTapGesture { engine.chooseAfterResults(choice) }
             }
 
-            winner
-                .frame(width: size.width)
-                .position(x: size.width / 2, y: size.height * (portrait ? 0.47 : 0.53))
+            if portrait {
+                // Upright, the players' head tags fill the middle, so the winner sits right on top of the scores.
+                VStack(spacing: 16 * scale) {
+                    winner
+                    scores
+                }
+                .frame(width: size.width, height: max(0, size.height - 138 * scale), alignment: .bottom)
+            } else {
+                winner
+                    .frame(width: size.width)
+                    .position(x: size.width / 2, y: size.height * 0.53)
 
-            scores
-                .frame(width: size.width)
-                .position(x: size.width / 2, y: size.height - (portrait ? 210 : 136) * scale)
+                scores
+                    .frame(width: size.width)
+                    .position(x: size.width / 2, y: size.height - 136 * scale)
+            }
 
             HintCard(text: engine.hint, crown: engine.mainPlayer != nil, scale: scale)
                 .frame(width: size.width)
@@ -236,15 +244,6 @@ struct ResultsOverlay: View {
         }
         .frame(width: size.width, height: size.height)
         .animation(Theme.bounce, value: engine.menuHover)
-    }
-
-    private var header: some View {
-        HStack(spacing: 12 * scale) {
-            Text("Jom Snap!")
-                .font(Theme.font(44 * scale, .black)).foregroundStyle(Theme.sun)
-                .outlined(Theme.navy, width: 2.5 * scale)
-            PillBanner(text: "Final scores · \(engine.isParty ? "Party Mode" : engine.modeTitle)", size: 22 * scale)
-        }
     }
 
     private func tile(_ choice: GameEngine.ResultsChoice, hovered: Bool) -> some View {

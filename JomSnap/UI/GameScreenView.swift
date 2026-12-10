@@ -10,17 +10,22 @@ struct GameScreenView: View {
     var onGallery: (() -> Void)?
 
     var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
-            GeometryReader { geo in
-                GameCanvas(engine: engine, size: geo.size, boost: boost, onPlayers: onPlayers, onGallery: onGallery)
-                    .onAppear { reportAspect(geo.size) }
-                    .onChange(of: geo.size) { _, s in reportAspect(s) }
-                    .onChange(of: engine.tvConnected) { _, _ in reportAspect(geo.size) }
+        // The outer reader still sees the safe area, so the game knows how far a Dynamic Island or notch
+        // reaches down when the phone is upright, while the game itself fills the whole screen.
+        GeometryReader { safe in
+            ZStack {
+                Color.black.ignoresSafeArea()
+                GeometryReader { geo in
+                    GameCanvas(engine: engine, size: geo.size, boost: boost, onPlayers: onPlayers, onGallery: onGallery)
+                        .environment(\.topCutout, isTV ? 0 : safe.safeAreaInsets.top)
+                        .onAppear { reportAspect(geo.size) }
+                        .onChange(of: geo.size) { _, s in reportAspect(s) }
+                        .onChange(of: engine.tvConnected) { _, _ in reportAspect(geo.size) }
+                }
+                .clipped()
             }
-            .clipped()
+            .ignoresSafeArea()
         }
-        .ignoresSafeArea()
         .statusBarHidden()
     }
 
@@ -124,33 +129,47 @@ struct GameCanvas: View {
                     frozen: engine.phase == .snapshot || engine.phase == .reveal)
     }
 
+    /// One skeleton to draw, with its snapshot glows.
+    private struct Bones {
+        let pose: Pose
+        let color: Color
+        let width: CGFloat
+        var good: [CGPoint] = []
+        var hit: [CGPoint] = []
+    }
+
+    /// The skeletons to draw right now.
+    private static func bones(_ engine: GameEngine) -> [Bones] {
+        switch engine.phase {
+        case .setup, .results:
+            return engine.players.compactMap { p in p.pose.map { Bones(pose: $0, color: p.color, width: 3) } }
+        case .telegraph, .live:
+            return engine.activePlayers.compactMap { p in p.pose.map { Bones(pose: $0, color: p.color, width: 4) } }
+        case .snapshot, .reveal:
+            guard let snap = engine.snapshot else { return [] }
+            return snap.poses.map { e in
+                let r = snap.results[e.key]
+                return Bones(pose: e.value, color: PlayerPalette.color(e.key), width: 3,
+                             good: r?.goodPoints ?? [], hit: r?.hitPoints ?? [])
+            }
+        default:
+            return []
+        }
+    }
+
     private var overlayCanvas: some View {
         let engine = self.engine
-        return TimelineView(.animation) { _ in
+        // Poses arrive at the camera's 30 frames a second, so drawing faster would only cost battery.
+        return TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { _ in
+            // Gathered here, outside the canvas, on purpose: a canvas that only holds the engine looks
+            // unchanged to SwiftUI, so it kept showing an old frame (the results screen showed the
+            // staging pose, or no skeletons at all).
+            let list = Self.bones(engine)
             Canvas { ctx, sz in
-                switch engine.phase {
-                case .setup, .results:
-                    for p in engine.players {
-                        guard let pose = p.pose else { continue }
-                        SceneDrawer.drawSkeleton(pose, color: p.color, lineWidth: 3, in: &ctx, size: sz)
-                    }
-                case .telegraph, .live:
-                    for p in engine.activePlayers {
-                        guard let pose = p.pose else { continue }
-                        SceneDrawer.drawSkeleton(pose, color: p.color, lineWidth: 4, in: &ctx, size: sz)
-                    }
-                case .snapshot, .reveal:
-                    if let snap = engine.snapshot {
-                        for (id, pose) in snap.poses {
-                            SceneDrawer.drawSkeleton(pose, color: PlayerPalette.color(id), lineWidth: 3, in: &ctx, size: sz)
-                            if let r = snap.results[id] {
-                                SceneDrawer.drawGlows(r.goodPoints, color: .green, radius: 9, in: &ctx, size: sz)
-                                SceneDrawer.drawGlows(r.hitPoints, color: .red, radius: 15, in: &ctx, size: sz)
-                            }
-                        }
-                    }
-                default:
-                    break
+                for b in list {
+                    SceneDrawer.drawSkeleton(b.pose, color: b.color, lineWidth: b.width, in: &ctx, size: sz)
+                    SceneDrawer.drawGlows(b.good, color: .green, radius: 9, in: &ctx, size: sz)
+                    SceneDrawer.drawGlows(b.hit, color: .red, radius: 15, in: &ctx, size: sz)
                 }
             }
         }
