@@ -1,9 +1,14 @@
 name: Build face model
 
 # Converts the face-recognition network to Core ML and commits it to the branch it ran on.
-# Started by hand (Actions > Build face model > Run workflow). Separate from the IPA build.
+# Runs when the converter changes on a branch, or by hand once this file is on main. Separate from the IPA build.
 on:
   workflow_dispatch:
+  push:
+    branches-ignore: [main]
+    paths:
+      - tools/convert_face_model.py
+      - .github/workflows/face-model.yml
 
 permissions:
   contents: write
