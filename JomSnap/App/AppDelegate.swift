@@ -9,7 +9,9 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
 
     func application(_ application: UIApplication, configurationForConnecting connectingSceneSession: UISceneSession,
                      options: UIScene.ConnectionOptions) -> UISceneConfiguration {
-        if connectingSceneSession.role == .windowExternalDisplayNonInteractive {
+        // Only the phone's own screen gets the phone UI. Anything else is the TV: on iOS 27 that scene comes from
+        // the scene accessory, and a second phone UI there would start the game engine twice.
+        if connectingSceneSession.role != .windowApplication {
             let config = UISceneConfiguration(name: "TV", sessionRole: connectingSceneSession.role)
             config.delegateClass = ExternalSceneDelegate.self
             return config
