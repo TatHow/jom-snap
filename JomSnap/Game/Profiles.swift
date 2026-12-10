@@ -8,7 +8,7 @@ struct Profile: Codable, Identifiable, Equatable {
     let id: UUID
     var name: String
     var colorIndex: Int
-    /// JPEG of the profile picture.
+    /// The profile picture: HEIC since 1.9 (smaller and sharper), JPEG in older saves. Both decode the same.
     var photo: Data
     /// Old (1.7.0) Vision feature prints. No longer used; kept so older saved files still load.
     var prints: [Data]
@@ -36,6 +36,31 @@ final class ProfileStore: ObservableObject {
     /// Stricter bar for fixing who is who at a snapshot: the face must clearly be this profile.
     static let sureThreshold: Float = 0.6
     private static let maxSignatures = 10
+
+    /// Decoded profile pictures, so the bubbles and tags don't decode the photo again on every redraw.
+    private var imageCache: [UUID: CGImage] = [:]
+    private let cacheLock = NSLock()
+
+    /// The profile's picture, decoded once and kept.
+    func image(for profile: Profile) -> CGImage? {
+        cacheLock.lock(); defer { cacheLock.unlock() }
+        if let cached = imageCache[profile.id] { return cached }
+        guard let ui = UIImage(data: profile.photo) else { return nil }
+        let image = (ui.preparingForDisplay() ?? ui).cgImage ?? ui.cgImage
+        imageCache[profile.id] = image
+        return image
+    }
+
+    private func forgetImages(_ ids: Set<UUID>? = nil) {
+        cacheLock.lock(); defer { cacheLock.unlock() }
+        if let ids { for id in ids { imageCache[id] = nil } } else { imageCache = [:] }
+    }
+
+    /// HEIC keeps more detail than JPEG at a smaller size; JPEG only if HEIC encoding fails.
+    private static func encode(_ photo: CGImage) -> Data? {
+        let ui = UIImage(cgImage: photo)
+        return ui.heicData() ?? ui.jpegData(compressionQuality: 0.9)
+    }
 
     private let url: URL = {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -89,12 +114,12 @@ final class ProfileStore: ObservableObject {
 
     @discardableResult
     func add(name: String, photo: CGImage, signatures: [[Float]]) -> Profile {
-        let jpeg = UIImage(cgImage: photo).jpegData(compressionQuality: 0.85) ?? Data()
+        let data = Self.encode(photo) ?? Data()
         let used = Set(profiles.map(\.colorIndex))
         let color = (0..<PlayerPalette.colors.count).first { !used.contains($0) } ?? profiles.count % PlayerPalette.colors.count
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let p = Profile(id: UUID(), name: trimmed.isEmpty ? "Player \(profiles.count + 1)" : String(trimmed.prefix(14)),
-                        colorIndex: color, photo: jpeg, prints: [], created: Date(),
+                        colorIndex: color, photo: data, prints: [], created: Date(),
                         embeddings: Array(signatures.prefix(Self.maxSignatures)))
         profiles.append(p)
         save()
@@ -126,7 +151,8 @@ final class ProfileStore: ObservableObject {
     /// A retaken profile picture. Its face signature becomes the new anchor (first in the list).
     func updatePhoto(_ id: UUID, photo: CGImage, signature: [Float]) {
         guard let i = profiles.firstIndex(where: { $0.id == id }) else { return }
-        profiles[i].photo = UIImage(cgImage: photo).jpegData(compressionQuality: 0.85) ?? profiles[i].photo
+        profiles[i].photo = Self.encode(photo) ?? profiles[i].photo
+        forgetImages([id])
         var list = profiles[i].signatures
         list.insert(signature, at: 0)
         profiles[i].embeddings = Array(list.prefix(Self.maxSignatures))
@@ -141,11 +167,13 @@ final class ProfileStore: ObservableObject {
 
     func delete(_ ids: Set<UUID>) {
         profiles.removeAll { ids.contains($0.id) }
+        forgetImages(ids)
         save()
     }
 
     func deleteAll() {
         profiles = []
+        forgetImages()
         try? FileManager.default.removeItem(at: url)
     }
 

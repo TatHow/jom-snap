@@ -65,16 +65,20 @@ struct CountdownBadge: View {
     let pulse: Double
 
     var body: some View {
+        // Laid out at the size of the pop (1.08) and scaled down between pops, never above 1, so the
+        // number stays sharp.
+        let big = size * 1.08
         Text("\(number)")
-            .font(Theme.font(size * 0.62, .black))
+            .font(Theme.font(big * 0.62, .black))
             .foregroundStyle(Theme.navy)
-            .frame(width: size, height: size)
+            .frame(width: big, height: big)
             .background(
                 Circle().fill(Theme.sun)
-                    .overlay(Circle().stroke(Color.white, lineWidth: size * 0.07))
-                    .shadow(color: Theme.navy.opacity(0.45), radius: 0, x: 0, y: size * 0.06)
+                    .overlay(Circle().stroke(Color.white, lineWidth: big * 0.07))
+                    .shadow(color: Theme.navy.opacity(0.45), radius: 0, x: 0, y: big * 0.06)
             )
-            .scaleEffect(1 + 0.08 * CGFloat(max(0, 1 - pulse)))
+            .scaleEffect((1 + 0.08 * CGFloat(max(0, 1 - pulse))) / 1.08)
+            .frame(width: size, height: size)
     }
 }
 

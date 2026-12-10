@@ -34,7 +34,11 @@ jobs:
         run: |
           ls -d /Applications/Xcode*.app || true
           if [ "${{ matrix.flavor }}" = "latest" ]; then
-            PICK=$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -1)
+            # Pinned on purpose: an Xcode 27 build (iOS 27 SDK) stops creating the TV scene unless the app also
+            # calls registerSceneAccessory(.externalNonInteractive(...)), so the TV would go back to mirroring.
+            # Move this pin only together with that change. Fail loudly if the runner no longer has it.
+            PICK=/Applications/Xcode_26.6.0.app
+            test -d "$PICK" || { echo "Pinned $PICK is missing on this runner"; exit 1; }
           else
             PICK=$(ls -d /Applications/Xcode_16*.app | grep -v -i beta | sort -V | tail -1)
           fi
@@ -46,7 +50,7 @@ jobs:
       - name: Install XcodeGen
         timeout-minutes: 5
         run: |
-          curl -fsSL -o /tmp/xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip
+          curl -fsSL -o /tmp/xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.49.0/xcodegen.zip
           unzip -q /tmp/xcodegen.zip -d /tmp/xcodegen
           echo "/tmp/xcodegen/xcodegen/bin" >> "$GITHUB_PATH"
 

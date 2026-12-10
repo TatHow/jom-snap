@@ -101,8 +101,9 @@ struct GameCanvas: View {
                 .aspectRatio(contentMode: .fill)
                 .frame(width: world.width, height: world.height)
                 .clipped()
-                .saturation(engine.phase == .results ? 0.85 : 1)
-                .overlay(Color.black.opacity([Phase.results, .scoreboard, .modeIntro].contains(engine.phase) ? 0.5 : 0.05))
+                // The results screen keeps the camera bright, like staging, so everyone sees themselves.
+                .overlay(Color.black.opacity([Phase.scoreboard, .modeIntro].contains(engine.phase) ? 0.5
+                                             : (engine.phase == .results ? 0.15 : 0.05)))
         } else {
             LinearGradient(colors: [Color(red: 1, green: 0.25, blue: 0.55), Color(red: 1, green: 0.62, blue: 0.15)],
                            startPoint: .top, endPoint: .bottom)
@@ -128,7 +129,7 @@ struct GameCanvas: View {
         return TimelineView(.animation) { _ in
             Canvas { ctx, sz in
                 switch engine.phase {
-                case .setup:
+                case .setup, .results:
                     for p in engine.players {
                         guard let pose = p.pose else { continue }
                         SceneDrawer.drawSkeleton(pose, color: p.color, lineWidth: 3, in: &ctx, size: sz)
@@ -223,8 +224,8 @@ struct GameCanvas: View {
                 if !engine.banner.isEmpty {
                     PillBanner(text: engine.banner, size: (engine.phase == .live ? 64 : 38) * scale,
                                fill: engine.phase == .live ? LinearGradient(colors: engine.mode.kind.colors, startPoint: .leading, endPoint: .trailing) : Theme.sky)
-                        .scaleEffect(engine.phase == .live ? 1 + 0.05 * CGFloat(sin(engine.elapsed * 9)) : 1)
-                        .rotationEffect(.degrees(engine.phase == .live ? -3 : 0))
+                        // Pulses up to full size and no further, and stays straight, so the text stays sharp.
+                        .scaleEffect(engine.phase == .live ? 0.95 + 0.05 * CGFloat(sin(engine.elapsed * 9)) : 1)
                         .padding(.top, 10 * scale)
                         .id(engine.banner)
                         .transition(.scale(scale: 0.3).combined(with: .opacity))
@@ -260,7 +261,7 @@ struct GameCanvas: View {
             case .scoreboard:
                 ScoreboardOverlay(engine: engine, scale: scale, maxWidth: size.width * 0.94, title: "Round \(engine.round + 1) of \(engine.totalRounds)")
             case .results:
-                ResultsOverlay(engine: engine, scale: scale)
+                ResultsOverlay(engine: engine, scale: scale, size: size)
             default:
                 EmptyView()
             }
@@ -279,10 +280,15 @@ struct AvatarView: View {
     var body: some View {
         ZStack {
             Circle().fill(player.color.opacity(0.35))
-            if let a = player.avatar {
-                Image(decorative: a, scale: 1).resizable().scaledToFill()
+            // A face picture under 128 px would show as a blur on the TV; the colour and initial are crisper.
+            if let a = player.avatar, a.width >= 128 {
+                Image(decorative: a, scale: 1).resizable().interpolation(.high).scaledToFill()
             } else {
-                Text(player.name).font(.system(size: size * 0.36, weight: .black, design: .rounded)).foregroundStyle(.white)
+                Text(player.avatar == nil ? player.name : String(player.name.prefix(1)))
+                    .font(.system(size: size * (player.avatar == nil ? 0.36 : 0.5), weight: .black, design: .rounded))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
             }
         }
         .frame(width: size, height: size)
@@ -363,7 +369,7 @@ struct PlayerTagsLayer: View {
     let size: CGSize
     let scale: CGFloat
 
-    private var visible: Bool { [Phase.setup, .modeIntro, .telegraph, .live].contains(engine.phase) }
+    private var visible: Bool { [Phase.setup, .modeIntro, .telegraph, .live, .results].contains(engine.phase) }
 
     var body: some View {
         ZStack {
@@ -372,7 +378,7 @@ struct PlayerTagsLayer: View {
                     if let head = p.pose?.head {
                         // See-through on the staging screen, where the picture keeps being re-checked.
                         PlayerTag(player: p, isMain: engine.mainPlayer?.id == p.id, scale: scale)
-                            .opacity(engine.phase == .setup ? 0.7 : 1)
+                            .opacity(engine.phase == .setup || engine.phase == .results ? 0.7 : 1)
                             .position(tagPoint(head, pose: p.pose))
                     }
                 }

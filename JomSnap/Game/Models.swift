@@ -224,6 +224,8 @@ struct GameSettings: Codable, Equatable {
     var upperBodyOnly = false
     var tvDelay: Double = 0.4
     var roundsPerMatch = 6
+    /// Seconds the main player holds their hand on a choice to pick it (staging and results screens).
+    var pointerHold: Double = 3
 
     private static let key = "JomSnap.settings.v6"
 
@@ -235,6 +237,28 @@ struct GameSettings: Codable, Equatable {
 
     func save() {
         if let data = try? JSONEncoder().encode(self) { UserDefaults.standard.set(data, forKey: Self.key) }
+    }
+}
+
+extension GameSettings {
+    /// Reads saved settings one field at a time: a field added in a later version (or one that can't be read)
+    /// falls back to its default instead of resetting every setting.
+    init(from decoder: Decoder) throws {
+        self.init()
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func read<T: Decodable>(_ key: CodingKeys, _ value: inout T) {
+            if let v = try? c.decodeIfPresent(T.self, forKey: key) { value = v }
+        }
+        read(.camera, &camera)
+        read(.mirrorView, &mirrorView)
+        read(.cameraRotation, &cameraRotation)
+        read(.tabletop, &tabletop)
+        read(.tabletopOrientation, &tabletopOrientation)
+        read(.announcer, &announcer)
+        read(.upperBodyOnly, &upperBodyOnly)
+        read(.tvDelay, &tvDelay)
+        read(.roundsPerMatch, &roundsPerMatch)
+        read(.pointerHold, &pointerHold)
     }
 }
 

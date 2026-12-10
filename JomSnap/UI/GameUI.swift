@@ -98,18 +98,21 @@ struct SplashLayer: View {
     }
 
     private func splash(_ text: String, colors: [Color], t: Double) -> some View {
-        let pop = t < 0.25 ? 0.4 + 2.6 * t : 1.05 - 0.05 * t
+        // Laid out at its biggest (peak 1.05) and only ever scaled down, so the text stays sharp: SwiftUI
+        // draws text at its layout size and then scales the pixels. The text is kept straight for the same reason.
+        let peak = 1.05
+        let pop = (t < 0.25 ? 0.4 + 2.6 * t : 1.05 - 0.05 * t) / peak
+        let k = scale * peak
         return ZStack {
             BurstShape(points: 14)
                 .fill(LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom))
-                .overlay(BurstShape(points: 14).stroke(Color.white, lineWidth: 10 * scale))
-                .frame(width: 520 * scale, height: 340 * scale)
+                .overlay(BurstShape(points: 14).stroke(Color.white, lineWidth: 10 * k))
+                .frame(width: 520 * k, height: 340 * k)
                 .rotationEffect(.degrees(t * 25))
             Text(text)
-                .font(Theme.font(150 * scale, .black))
+                .font(Theme.font(150 * k, .black))
                 .foregroundStyle(.white)
-                .outlined(Theme.navy, width: 5 * scale)
-                .rotationEffect(.degrees(-6))
+                .outlined(Theme.navy, width: 5 * k)
         }
         .scaleEffect(pop)
         .opacity(t > 0.8 ? (1 - t) * 5 : 1)
@@ -186,7 +189,7 @@ struct StagingOverlay: View {
             if let c = engine.menuCursor {
                 HandPointer(color: engine.menuOwner.map(PlayerPalette.color) ?? .white,
                             progress: engine.menuHover != nil || engine.menuArrow != nil ? engine.menuHoverProgress : 0,
-                            scale: scale)
+                            hold: engine.pickHold, scale: scale)
                     .position(x: c.x * size.width, y: c.y * size.height)
                     .allowsHitTesting(false)
             }
@@ -203,7 +206,6 @@ struct StagingOverlay: View {
             Text("Jom Snap!")
                 .font(Theme.font(44 * scale, .black)).foregroundStyle(Theme.sun)
                 .outlined(Theme.navy, width: 2.5 * scale)
-                .rotationEffect(.degrees(-3))
             PillBanner(text: engine.showingStages ? "Dodge & Grab: pick a stage" : "Pick a game · \(engine.menuPage + 1)/\(MenuPages.pageCount(engine.menuTotal, portrait: portrait))",
                        size: 22 * scale)
         }
@@ -211,7 +213,8 @@ struct StagingOverlay: View {
 
     private func arrow(_ d: Int) -> some View {
         let r = MenuLayout.arrowRect(d, portrait: portrait)
-        let side = min(r.width * size.width, r.height * size.height) * 0.8
+        // Laid out at the hovered size and shrunk when idle, never scaled above 1 (keeps the symbol sharp).
+        let side = min(r.width * size.width, r.height * size.height) * 0.8 * 1.1
         let hovered = engine.menuArrow == d
         let back = d < 0 && engine.showingStages && engine.menuPage == 0
         return ZStack {
@@ -227,25 +230,13 @@ struct StagingOverlay: View {
                 .shadow(color: Theme.navy.opacity(0.6), radius: 0, x: 0, y: 3 * scale)
         }
         .frame(width: side, height: side)
-        .scaleEffect(hovered ? 1.1 : 1)
+        .scaleEffect(hovered ? 1 : 1 / 1.1)
         .position(x: r.midX * size.width, y: r.midY * size.height)
         .onTapGesture { engine.turnPage(d) }
     }
 
     private var hintCard: some View {
-        HStack(spacing: 8 * scale) {
-            if engine.mainPlayer != nil {
-                Image(systemName: "crown.fill").foregroundStyle(Theme.sun)
-            }
-            Text(engine.hint)
-                .foregroundStyle(Theme.navy)
-                .lineLimit(2)
-                .multilineTextAlignment(.center)
-        }
-        .font(Theme.font(22 * scale, .heavy))
-        .padding(.horizontal, 22 * scale).padding(.vertical, 10 * scale)
-        .partyCard(Theme.sun, radius: 26 * scale, scale: scale * 0.8)
-        .padding(.horizontal, 40 * scale)
+        HintCard(text: engine.hint, crown: engine.mainPlayer != nil, scale: scale)
     }
 }
 
@@ -253,6 +244,8 @@ struct StagingOverlay: View {
 struct HandPointer: View {
     let color: Color
     let progress: Double
+    /// Seconds a full hold takes, for the countdown next to the hand.
+    let hold: Double
     let scale: CGFloat
 
     var body: some View {
@@ -267,7 +260,7 @@ struct HandPointer: View {
                 .font(.system(size: 38 * scale, weight: .bold))
                 .foregroundStyle(.white)
             if progress > 0 {
-                Text("\(max(1, Int(ceil((1 - progress) * GameEngine.pickHold))))")
+                Text("\(max(1, Int(ceil((1 - progress) * hold))))")
                     .font(Theme.font(30 * scale, .black)).foregroundStyle(.white)
                     .outlined(Theme.navy, width: 2 * scale)
                     .offset(x: 52 * scale, y: -30 * scale)
@@ -285,38 +278,31 @@ struct MenuTileView: View {
     let progress: Double
     let time: Double
 
-    private var title: String {
+    var body: some View {
         switch tile {
-        case let .mode(k): return k.title
-        case .party: return "Party Mode"
+        case let .mode(k):
+            PickerTileView(title: k.title, subtitle: k.howTo, art: k.art, colors: k.colors,
+                           isNew: ![.boxDodge, .statueTag, .funnyFaces].contains(k),
+                           scale: scale, hovered: hovered, progress: progress, time: time)
+        case .party:
+            PickerTileView(title: "Party Mode", subtitle: "3 random games, one big scoreboard!", art: "TileParty",
+                           colors: [Theme.sun, Theme.coral], scale: scale, hovered: hovered, progress: progress, time: time)
         }
     }
+}
 
-    private var subtitle: String {
-        switch tile {
-        case let .mode(k): return k.howTo
-        case .party: return "3 random games, one big scoreboard!"
-        }
-    }
-
-    private var art: String {
-        switch tile {
-        case let .mode(k): return k.art
-        case .party: return "TileParty"
-        }
-    }
-
-    private var colors: [Color] {
-        switch tile {
-        case let .mode(k): return k.colors
-        case .party: return [Theme.sun, Theme.coral]
-        }
-    }
-
-    private var isNew: Bool {
-        if case let .mode(k) = tile { return ![.boxDodge, .statueTag, .funnyFaces].contains(k) }
-        return false
-    }
+/// A see-through tile over the live camera, picked by holding the hand on it (staging and results screens).
+struct PickerTileView: View {
+    let title: String
+    let subtitle: String
+    /// A rendered Kenney 3D model (CC0) from the asset catalog.
+    let art: String
+    let colors: [Color]
+    var isNew = false
+    let scale: CGFloat
+    let hovered: Bool
+    let progress: Double
+    let time: Double
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 36 * scale)
@@ -369,18 +355,41 @@ struct MenuTileView: View {
                     .padding(.horizontal, 12 * scale).padding(.vertical, 4 * scale)
                     .background(Capsule().fill(Theme.sun))
                     .overlay(Capsule().stroke(Color.white, lineWidth: 3 * scale))
-                    .rotationEffect(.degrees(12))
                     .offset(x: 8 * scale, y: -10 * scale)
             }
         }
-        .scaleEffect(hovered ? 1.05 : 1)
+        // Idle tiles sit slightly smaller; the hovered one is shown at full size (never zoomed above 1).
+        .scaleEffect(hovered ? 1 : 0.95)
+    }
+}
+
+/// The yellow hint card along the bottom of the staging and results screens.
+struct HintCard: View {
+    let text: String
+    let crown: Bool
+    let scale: CGFloat
+
+    var body: some View {
+        HStack(spacing: 8 * scale) {
+            if crown {
+                Image(systemName: "crown.fill").foregroundStyle(Theme.sun)
+            }
+            Text(text)
+                .foregroundStyle(Theme.navy)
+                .lineLimit(2)
+                .multilineTextAlignment(.center)
+        }
+        .font(Theme.font(22 * scale, .heavy))
+        .padding(.horizontal, 22 * scale).padding(.vertical, 10 * scale)
+        .partyCard(Theme.sun, radius: 26 * scale, scale: scale * 0.8)
+        .padding(.horizontal, 40 * scale)
     }
 }
 
 // MARK: - Title screen
 
-/// The first screen, in a warm "photo studio" style: a spotlight on the crew (Blobby, Mochi the cat and Bolt
-/// the robot, original art in Assets as vector SVGs) around Snappy on a podium, polaroids, a big START, the
+/// The first screen, in a warm "photo studio" style: a spotlight on the crew (Kenney CC0 3D models rendered to
+/// large PNGs: the fox and two space buddies) around Snappy on a podium, polaroids, a big START, the
 /// gallery, and the saved players bottom right (first 4, then "+N"). The camera is off here.
 /// Laid out on a 1280 × 720 design (landscape) or stacked when upright.
 struct TitleOverlay: View {
@@ -440,8 +449,10 @@ struct TitleOverlay: View {
         VStack(spacing: 18 * k) {
             TitleLogo(scale: k * 1.1)
                 .frame(height: 300 * k)
+            // The fox's ears rise above the stage's own frame, so leave room for the logo's "PARTY GAME!" tag.
             CrewStage(scale: k * 1.1, time: t)
-                .frame(height: 380 * k)
+                .frame(height: 420 * k)
+                .padding(.top, 48 * k)
             StartButton(scale: k * 1.15, time: t) { engine.startFromTitle() }
             GalleryButton(scale: k * 1.1) { onGallery?() }
             playersStrip
@@ -584,7 +595,6 @@ struct TitleLogo: View {
                 .background(Capsule().fill(Color.white).overlay(Capsule().stroke(ink, lineWidth: 4 * scale)))
                 .padding(.top, 30 * scale)
         }
-        .rotationEffect(.degrees(-4))
     }
 
     private func letter(_ s: String, _ c: Color) -> some View {
@@ -704,7 +714,8 @@ struct StartButton: View {
                     .background(Capsule().fill(Color.white).overlay(Capsule().stroke(ink, lineWidth: 4 * scale)))
                     .offset(y: -24 * scale)
             }
-            .scaleEffect(1 + 0.025 * CGFloat(sin(time * 3)))
+            // A gentle pulse that peaks at full size, so the big text never scales above 1.
+            .scaleEffect(0.975 + 0.025 * CGFloat(sin(time * 3)))
         }
         .buttonStyle(.plain)
     }
@@ -744,8 +755,10 @@ struct ProfileBubble: View {
 
     var body: some View {
         ZStack {
-            if let img = profile.image {
-                Image(decorative: img, scale: 1).resizable().scaledToFill().opacity(opacity)
+            // Decoded once by the store. A tiny picture would only show as a blur, so the colour and
+            // initial stand in for it.
+            if let img = ProfileStore.shared.image(for: profile), img.width >= 128 {
+                Image(decorative: img, scale: 1).resizable().interpolation(.high).scaledToFill().opacity(opacity)
             } else {
                 profile.color.opacity(0.6)
                 Text(String(profile.name.prefix(1))).font(Theme.font(size * 0.5, .black)).foregroundStyle(.white)
@@ -882,7 +895,7 @@ struct ModeIntroCard: View {
                     .padding(10 * scale)
                     .frame(width: 150 * scale)
                     .partyCard(p.color, radius: 22 * scale, scale: scale * 0.7)
-                    .scaleEffect(ready ? 1.06 : 1)
+                    .scaleEffect(ready ? 1 : 0.94)
                     .animation(Theme.bounce, value: ready)
                 }
             }

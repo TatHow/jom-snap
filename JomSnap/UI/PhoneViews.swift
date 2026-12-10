@@ -39,6 +39,7 @@ struct PhoneRootView: View {
         .animation(Theme.bounce, value: panel)
         #if DEBUG
         .onAppear { if let p = ScreenshotDemo.panel { panel = p } }
+        .modifier(DemoAspect())
         #endif
         .onChange(of: panel) { _, now in
             // Dim again when the controls close while the TV is playing.
@@ -543,6 +544,7 @@ struct WhosWhoCard: View {
 
 struct SettingsPanel: View {
     @ObservedObject var engine: GameEngine
+    @ObservedObject private var music = Music.shared
     let push: (PanelPage) -> Void
     let close: () -> Void
 
@@ -553,6 +555,10 @@ struct SettingsPanel: View {
                              minus: { engine.settings.roundsPerMatch = max(3, engine.settings.roundsPerMatch - 1) },
                              plus: { engine.settings.roundsPerMatch = min(10, engine.settings.roundsPerMatch + 1) })
             }
+            ThemeRow(label: "Hold to pick", detail: "Hand time on a tile") {
+                ThemeChoice(options: [2.0, 3.0, 4.0, 5.0], selection: $engine.settings.pointerHold) { "\(Int($0)) s" }
+            }
+            ThemeRow(label: "Music") { ThemeToggle(isOn: $music.enabled) }
             ThemeRow(label: "Announcer voice") { ThemeToggle(isOn: $engine.settings.announcer) }
             ThemeRow(label: "Upper body only", detail: "For small rooms") { ThemeToggle(isOn: $engine.settings.upperBodyOnly) }
         }
@@ -606,7 +612,8 @@ struct SettingsPanel: View {
             }
         }
         ThemeCard(title: "How to play", color: Theme.sun) {
-            ThemeNote(text: "The crown player (highest on the players list who is in frame) runs the game. On the staging screen, hold your right hand on a game or an arrow for 5 seconds to pick it. Between rounds, cross your forearms in an X for 2 seconds to pause, or hold a T-pose to skip. Anyone raises both hands to carry on.")
+            ThemeNote(text: "The crown player (highest on the players list who is in frame) runs the game. On the staging and results screens, hold your right hand on a tile or an arrow to pick it (3 seconds to start with; change it under Hold to pick). Between rounds, cross your forearms in an X for 2 seconds to pause, or hold a T-pose to skip. Anyone raises both hands to carry on.")
+            ThemeNote(text: "Music: CC0 tracks from OpenGameArt.org by cynicmusic, CleytonKauffman, Zane Little Music, Of Far Different Nature, Juhani Junkala and celestialghost8. Art: CC0 3D models by Kenney (kenney.nl).")
             ThemeNote(text: "Privacy: all camera processing stays on this iPhone. Saved players (name, picture and face signatures) stay on this iPhone and can be deleted any time. Snapshots are saved only when you tap Save.")
         }
     }
@@ -676,9 +683,16 @@ struct PlayerCard: View {
             ProfileBubble(profile: profile, size: 92)
                 .padding(.top, 14)
             Text(profile.name).font(Theme.font(20, .black)).foregroundStyle(Theme.navy).lineLimit(1)
-            Text(playing ? "Playing now" : "Drag to reorder")
-                .font(Theme.font(12, .bold)).foregroundStyle(Theme.navy.opacity(0.5))
-                .padding(.bottom, 12)
+            // Guests saved from a game keep their small in-game face; ask for a proper photo.
+            if (ProfileStore.shared.image(for: profile)?.width ?? 0) < 512 {
+                Text("Tap to retake photo")
+                    .font(Theme.font(12, .black)).foregroundStyle(Theme.coral)
+                    .padding(.bottom, 12)
+            } else {
+                Text(playing ? "Playing now" : "Drag to reorder")
+                    .font(Theme.font(12, .bold)).foregroundStyle(Theme.navy.opacity(0.5))
+                    .padding(.bottom, 12)
+            }
         }
         .frame(maxWidth: .infinity)
         .background(RoundedRectangle(cornerRadius: 26).fill(Color.white).shadow(color: profile.color, radius: 0, x: 0, y: 7))
@@ -934,3 +948,28 @@ struct SnapshotPanel: View {
         }
     }
 }
+
+#if DEBUG
+/// Screenshot demo only: letterboxes the app to another screen shape (for example the iPhone Duo's), so the
+/// simulator can show how a layout fits a screen it doesn't have.
+private struct DemoAspect: ViewModifier {
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        let a = CGFloat(ScreenshotDemo.aspect)
+        if a > 0 {
+            GeometryReader { g in
+                let w = min(g.size.width, g.size.height * a)
+                let h = min(g.size.height, g.size.width / a)
+                content
+                    .frame(width: w, height: h)
+                    .clipped()
+                    .position(x: g.size.width / 2, y: g.size.height / 2)
+            }
+            .background(Color.black)
+            .ignoresSafeArea()
+        } else {
+            content
+        }
+    }
+}
+#endif

@@ -81,6 +81,19 @@ final class ExternalSceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let windowScene = scene as? UIWindowScene else { return }
+        // Use the TV's best mode, and keep the picture inside the TV's overscan by shrinking the window's
+        // bounds rather than resampling the whole frame (the default), which softens text.
+        let screen = windowScene.screen
+        if let best = screen.preferredMode ?? screen.availableModes.max(by: { $0.size.width * $0.size.height < $1.size.width * $1.size.height }),
+           screen.currentMode != best {
+            screen.currentMode = best
+        }
+        screen.overscanCompensation = .insetBounds
+        NSLog("JomSnap TV: mode %@ of %@, native %@ at scale %.1f, overscan insets %@",
+              NSCoder.string(for: screen.currentMode?.size ?? .zero),
+              screen.availableModes.map { NSCoder.string(for: $0.size) }.joined(separator: ", "),
+              NSCoder.string(for: screen.nativeBounds.size), screen.scale,
+              NSCoder.string(for: screen.overscanCompensationInsets))
         let window = UIWindow(windowScene: windowScene)
         window.rootViewController = FullScreenHostingController(rootView: GameScreenView(engine: GameEngine.shared, isTV: true))
         window.isHidden = false
