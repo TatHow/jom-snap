@@ -178,7 +178,12 @@ enum Diagnostics {
     static func describe(_ object: Any?) -> String {
         if let scene = object as? UIWindowScene {
             let role = scene.session.role == .windowApplication ? "phone" : "TV"
-            let size = scene.effectiveGeometry.coordinateSpace.bounds.size
+            let size: CGSize
+            if #available(iOS 26.0, *) {
+                size = scene.effectiveGeometry.coordinateSpace.bounds.size
+            } else {
+                size = scene.coordinateSpace.bounds.size
+            }
             let pixels = scene.screen.nativeBounds.size
             return "\(role) \(text(size)) \(scene.effectiveGeometry.interfaceOrientation.name), "
                 + "display \(text(pixels)) px"
