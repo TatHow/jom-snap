@@ -49,6 +49,16 @@ jobs:
           ph=[x for x in c if x["name"].startswith("iPhone")]
           print((pro or ph)[-1]["udid"])')
           echo "SIM=$UDID" >> "$GITHUB_ENV"
+          # An 11-inch iPad is about the same shape as the iPhone Duo's screen (about 1.43 : 1), so the
+          # title screen gets checked at that shape too. Only the screenshot build runs on iPad.
+          IPAD=$(xcrun simctl list devices available -j | python3 -c '
+          import json,sys
+          d=json.load(sys.stdin)["devices"]
+          c=[x for r,l in d.items() if "iOS" in r for x in l]
+          p=[x for x in c if x["name"].startswith("iPad") and "11" in x["name"]] or [x for x in c if x["name"].startswith("iPad Air")]
+          print(p[-1]["udid"] if p else "")')
+          echo "IPAD=$IPAD" >> "$GITHUB_ENV"
+          [ -n "$IPAD" ] && xcrun simctl boot "$IPAD" && xcrun simctl bootstatus "$IPAD" -b || true
           xcrun simctl boot "$UDID"
           xcrun simctl bootstatus "$UDID" -b
           xcrun simctl status_bar "$UDID" override --time "9:41" --batteryState charged --batteryLevel 100 || true
@@ -62,7 +72,7 @@ jobs:
             -configuration Debug \
             -destination "id=$SIM" \
             -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_ALLOWED=NO TARGETED_DEVICE_FAMILY="1,2" \
             build > build.log 2>&1 || { grep -E "error:" -A3 build.log | head -200; echo "BUILD FAILED"; exit 1; }
           grep -E "\*\* BUILD (SUCCEEDED|FAILED)" build.log || true
           test -x build/Build/Products/Debug-iphonesimulator/JomSnap.app/JomSnap
@@ -88,6 +98,15 @@ jobs:
           sleep 1; xcrun simctl io "$SIM" screenshot shots/04b-staging-portrait.png
           shot 05-players-landscape players NO 8
           shot 06-settings-landscape settings NO 8
+          if [ -n "$IPAD" ]; then
+            xcrun simctl install "$IPAD" "$APP"
+            for o in NO YES; do
+              xcrun simctl terminate "$IPAD" "$BID" 2>/dev/null || true
+              xcrun simctl launch "$IPAD" "$BID" -JomSnapDemo title -JomSnapDemoPortrait $o
+              sleep 8
+              xcrun simctl io "$IPAD" screenshot "shots/07-title-duo-shape-portrait-$o.png"
+            done
+          fi
           ls -la shots
 
       - uses: actions/upload-artifact@v4

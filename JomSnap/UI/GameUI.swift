@@ -395,11 +395,19 @@ struct TitleOverlay: View {
 
     private var t: Double { engine.clock }
 
+    /// The title's own scale: the screen's game scale (which tabletop mode boosts by 1.25), capped so the
+    /// whole 1280 × 720 design (760 × 1280 upright) fits inside a margin on any screen shape, e.g. iPhone Duo.
+    private var k: CGFloat {
+        let fit = portrait ? min((size.width - 40) / 760, (size.height - 60) / 1280)
+                           : min((size.width - 60) / 1280, (size.height - 40) / 720)
+        return max(0.3, min(scale, fit))
+    }
+
     var body: some View {
         ZStack {
-            TitleBackdrop(scale: scale, portrait: portrait)
+            TitleBackdrop(scale: k, portrait: portrait)
             if portrait { portraitLayout } else { landscapeLayout }
-            CornerBrackets(scale: scale)
+            CornerBrackets(scale: k)
         }
         .frame(width: size.width, height: size.height)
         .clipped()
@@ -407,32 +415,35 @@ struct TitleOverlay: View {
 
     // Positions are in a 1280 × 720 design, scaled and centered on the real screen.
     private func at(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
-        let ox = (size.width - 1280 * scale) / 2, oy = (size.height - 720 * scale) / 2
-        return CGPoint(x: ox + x * scale, y: oy + y * scale)
+        // Across: uniform scale, centered. Down: spread over the full height so taller screens don't leave
+        // empty bands, while the items themselves keep the uniform scale.
+        let ox = (size.width - 1280 * k) / 2
+        let sy = max(k, (size.height - 40) / 720), oy = (size.height - 720 * sy) / 2
+        return CGPoint(x: ox + x * k, y: oy + y * sy)
     }
 
     private var landscapeLayout: some View {
         ZStack {
-            Polaroid(characters: ["CrewPanda", "CrewPink"], tilt: -8, scale: scale).position(at(960, 120))
-            Polaroid(characters: ["CrewChick"], tilt: 10, scale: scale * 0.8).position(at(1130, 180))
-            Polaroid(characters: ["CrewGreen", "CrewFox"], tilt: -10, scale: scale * 0.9).position(at(70, 380))
-            Polaroid(characters: ["CrewPurple", "CrewPanda"], tilt: 12, scale: scale * 0.8).position(at(590, 330))
-            CrewStage(scale: scale, time: t).position(at(350, 520))
-            TitleLogo(scale: scale).position(at(330, 165))
-            StartButton(scale: scale, time: t) { engine.startFromTitle() }.position(at(870, 390))
-            GalleryButton(scale: scale) { onGallery?() }.position(at(1180, 390))
+            Polaroid(characters: ["CrewPanda", "CrewPink"], tilt: -8, scale: k).position(at(960, 120))
+            Polaroid(characters: ["CrewChick"], tilt: 10, scale: k * 0.8).position(at(1130, 180))
+            Polaroid(characters: ["CrewGreen", "CrewFox"], tilt: -10, scale: k * 0.9).position(at(70, 380))
+            Polaroid(characters: ["CrewPurple", "CrewPanda"], tilt: 12, scale: k * 0.8).position(at(590, 330))
+            CrewStage(scale: k, time: t).position(at(350, 520))
+            TitleLogo(scale: k).position(at(330, 165))
+            StartButton(scale: k, time: t) { engine.startFromTitle() }.position(at(870, 390))
+            GalleryButton(scale: k) { onGallery?() }.position(at(1180, 390))
             playersStrip.position(at(980, 640))
         }
     }
 
     private var portraitLayout: some View {
-        VStack(spacing: 18 * scale) {
-            TitleLogo(scale: scale * 1.1)
-                .frame(height: 300 * scale)
-            CrewStage(scale: scale * 1.1, time: t)
-                .frame(height: 380 * scale)
-            StartButton(scale: scale * 1.15, time: t) { engine.startFromTitle() }
-            GalleryButton(scale: scale * 1.1) { onGallery?() }
+        VStack(spacing: 18 * k) {
+            TitleLogo(scale: k * 1.1)
+                .frame(height: 300 * k)
+            CrewStage(scale: k * 1.1, time: t)
+                .frame(height: 380 * k)
+            StartButton(scale: k * 1.15, time: t) { engine.startFromTitle() }
+            GalleryButton(scale: k * 1.1) { onGallery?() }
             playersStrip
         }
         .frame(width: size.width, height: size.height)
@@ -441,27 +452,27 @@ struct TitleOverlay: View {
     private var playersStrip: some View {
         let shown = Array(store.profiles.prefix(4))
         let more = store.profiles.count - shown.count
-        return HStack(alignment: .top, spacing: 20 * scale) {
+        return HStack(alignment: .top, spacing: 20 * k) {
             if shown.isEmpty {
                 Text("No players yet · tap to add")
-                    .font(Theme.font(20 * scale, .black)).foregroundStyle(Theme.navy)
-                    .padding(.horizontal, 18 * scale).padding(.vertical, 10 * scale)
-                    .background(Capsule().fill(Color.white).overlay(Capsule().stroke(Theme.navy, lineWidth: 3 * scale)))
+                    .font(Theme.font(20 * k, .black)).foregroundStyle(Theme.navy)
+                    .padding(.horizontal, 18 * k).padding(.vertical, 10 * k)
+                    .background(Capsule().fill(Color.white).overlay(Capsule().stroke(Theme.navy, lineWidth: 3 * k)))
             }
             ForEach(Array(shown.enumerated()), id: \.element.id) { i, p in
-                VStack(spacing: 4 * scale) {
-                    ProfileBubble(profile: p, size: 72 * scale)
-                        .overlay(alignment: .topTrailing) { badge(i, color: p.color).offset(x: 12 * scale, y: -6 * scale) }
+                VStack(spacing: 4 * k) {
+                    ProfileBubble(profile: p, size: 72 * k)
+                        .overlay(alignment: .topTrailing) { badge(i, color: p.color).offset(x: 12 * k, y: -6 * k) }
                     nameTag(p.name)
                 }
             }
             if more > 0 {
-                VStack(spacing: 4 * scale) {
+                VStack(spacing: 4 * k) {
                     Text("+\(more)")
-                        .font(Theme.font(28 * scale, .black)).foregroundStyle(Theme.navy)
-                        .frame(width: 72 * scale, height: 72 * scale)
+                        .font(Theme.font(28 * k, .black)).foregroundStyle(Theme.navy)
+                        .frame(width: 72 * k, height: 72 * k)
                         .background(Circle().fill(Color.white))
-                        .overlay(Circle().stroke(Theme.navy, style: StrokeStyle(lineWidth: 4 * scale, dash: [8 * scale, 6 * scale])))
+                        .overlay(Circle().stroke(Theme.navy, style: StrokeStyle(lineWidth: 4 * k, dash: [8 * k, 6 * k])))
                     nameTag("All…")
                 }
             }
@@ -473,21 +484,21 @@ struct TitleOverlay: View {
     private func badge(_ i: Int, color: Color) -> some View {
         Group {
             if i == 0 {
-                Image(systemName: "crown.fill").font(.system(size: 13 * scale, weight: .black)).foregroundStyle(Theme.sun)
+                Image(systemName: "crown.fill").font(.system(size: 13 * k, weight: .black)).foregroundStyle(Theme.sun)
             } else {
-                Text("P\(i + 1)").font(Theme.font(14 * scale, .black)).foregroundStyle(.white)
+                Text("P\(i + 1)").font(Theme.font(14 * k, .black)).foregroundStyle(.white)
             }
         }
-        .padding(.horizontal, 7 * scale).padding(.vertical, 2 * scale)
-        .background(Capsule().fill(i == 0 ? Theme.navy : color).overlay(Capsule().stroke(Color.white, lineWidth: 3 * scale)))
+        .padding(.horizontal, 7 * k).padding(.vertical, 2 * k)
+        .background(Capsule().fill(i == 0 ? Theme.navy : color).overlay(Capsule().stroke(Color.white, lineWidth: 3 * k)))
     }
 
     private func nameTag(_ s: String) -> some View {
         Text(s)
-            .font(Theme.font(14 * scale, .black)).foregroundStyle(Theme.navy).lineLimit(1)
-            .frame(width: 78 * scale)
-            .padding(.vertical, 3 * scale)
-            .background(Capsule().fill(Color.white).overlay(Capsule().stroke(Theme.navy, lineWidth: 2.5 * scale)))
+            .font(Theme.font(14 * k, .black)).foregroundStyle(Theme.navy).lineLimit(1)
+            .frame(width: 78 * k)
+            .padding(.vertical, 3 * k)
+            .background(Capsule().fill(Color.white).overlay(Capsule().stroke(Theme.navy, lineWidth: 2.5 * k)))
     }
 }
 
