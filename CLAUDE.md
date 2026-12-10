@@ -9,13 +9,14 @@ More than one Claude account works on this repo. Read `docs/HANDOFF.md` first, a
 - Keep only the current release and one older one. The build's release job deletes older releases and `v*` tags automatically.
 - Bump `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in `project.yml` for each release. The build names the release `v<MARKETING_VERSION>`.
 - Work on a branch (`claude/...`) and merge to `main` when Kelvin is happy. Don't push straight to `main`.
-- The UI takes inspiration from party/sports games (bright, bouncy, mascot-hosted). Art is drawn in code or comes from free CC0 packs (Kelvin okayed free assets on 2026-12-10; Kenney.nl preferred, credit them in docs/HANDOFF.md). Don't copy other games' characters or assets.
+- The UI takes inspiration from party/sports games (bright, bouncy, mascot-hosted). Art comes from free CC0 packs, not vector art drawn in code (Kelvin, 2026-12-10). Kenney is preferred; see docs/HANDOFF.md for how the 3D models are rendered to HD PNGs, and credit them there. Everything must look HD and crisp. Don't copy other games' characters or assets.
 - No iOS-style menus (Form/List/navigation bars/alerts). Every phone screen uses the themed blocks in `UI/PhoneViews.swift` (`ThemeScreen`, `ThemeCard`, `ThemeRow`, `ThemeToggle`, `ThemeChoice`, `ThemeButton`, `ConfirmButton`).
 
 ## Building
 - The project is generated: `xcodegen generate` turns `project.yml` into `JomSnap.xcodeproj`, which is not committed. Info.plist keys live in `project.yml`.
 - There is no Mac or Swift toolchain in Claude's cloud container. Compile errors only show up in the GitHub Actions build. To check Swift syntax there, a tree-sitter parse catches syntax errors but not type errors.
 - There are no unit tests yet.
+- To show Kelvin real screens without a device, run `.github/workflows/screenshots.yml` (simulator, Debug, no IPA or release; a pushed commit message containing `[shots]` also starts it).
 
 ## Code map
 - `JomSnap/Game/GameEngine.swift`: the whole game loop, a singleton on the main thread. Phases: title (camera off) → setup (the staging screen: live camera, face matching, game picker along the top) → modeIntro (how to play + ready) → telegraph → live → snapshot → reveal → scoreboard → results. Also covers Party mode, gesture menus, and profile recognition hooks.
