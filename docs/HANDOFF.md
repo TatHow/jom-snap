@@ -2,12 +2,12 @@
 
 Update this file at the end of every session: what changed, what's unverified, and what's next.
 
-## Current state (2026-12-10: 1.10.0 (13) on branch `claude/v1.7-portrait-new-games`, not built yet)
-- Releases: v1.9.0 (current, built from bace451) and v1.8.0. The build's release job prunes anything older; this cloud session can't delete releases itself.
-- 1.10.0 waits for Kelvin to confirm the build after he has seen the screenshots (his rule: no IPA build without his OK).
+## Current state (2026-12-10: 1.10.0 (13) released as v1.10.0, from branch `claude/v1.7-portrait-new-games`)
+- Releases: v1.10.0 (current, built with Xcode 27.2 from 79cc74d) and v1.9.0. The build's release job prunes anything older; this cloud session can't delete releases itself. Give Kelvin the direct IPA link (`releases/download/v<ver>/JomSnap-v<ver>.ipa`): LiveContainer can't install from the release page.
+- Built 2026-12-10 17:00 UTC with Kelvin's OK, after he saw the Dodge & Grab clips. The first try sat 15 minutes without an `xcode-27` machine and was cancelled; re-running the failed job got one straight away. Kelvin is to play it on his iPhone Duo (iOS 27), mainly the TV screen over AirPlay and the new Dodge & Grab.
 - Not merged to `main` yet: Kelvin merges once he's happy after playing.
 
-## 1.10.0 (from Kelvin's 1.9 playtest, 2026-12-10)
+## 1.10.0 (released as v1.10.0; from Kelvin's 1.9 playtest, 2026-12-10)
 - **AirPlay gets its own TV screen on iOS 27.** In 1.9 the TV mirrored the phone (iPhone Duo shape, cover screen and camera light included). iOS 27 no longer creates the TV scene from the Info.plist entry: the app has to register it as a scene accessory (Apple: "Presenting content on a connected display"). `PhoneHostingController` (AppDelegate.swift) does what NX2Apple does: `registerSceneAccessory(UISceneAccessory.externalNonInteractive(sceneConfiguration:))` with the TV config and `ExternalSceneDelegate`, under `#available(iOS 27.0, *)`. The Info.plist entry and `configurationForConnecting` stay for iOS 26 and earlier. The phone goes dark while the TV plays (no FPS counter; Kelvin didn't want one). This also matters inside LiveContainer, whose own binary decides which iOS rules apply.
 - **The IPA builds with Xcode 27.2** on GitHub's `xcode-27` runner (the API above needs the iOS 27 SDK). One IPA per release now: the `-xcode16` flavor is gone (it wouldn't install in LiveContainer and can't have the iOS 27 call). The build fails if the built Info.plist loses the TV scene entry. On 2026-12-10 GitHub's Xcode 27 machines twice failed to pick up a job ("not acquired by Runner of type hosted", cancelled after 15 minutes), so the screenshot job stays on `macos-26`/Xcode 26.6 with `SDK_BEFORE_IOS27` set (the iOS 27 call is then made by name, `registerByName`), and an `xcode27` job in the same workflow compile-checks with Xcode 27.2. The IPA build takes an `xcode` input (27 by default; 26 is the same fallback).
 - **Dodge & Grab keeps the play area clear**: the live "DODGE & GRAB!" banner hid a still box at head height, and the big countdown hid boxes at foot level. In this game (`GameMode.quietLiveHUD`) the banner goes 1.2 s into the live part (after GO!) and the countdown sits in the top bar.
@@ -80,6 +80,6 @@ Kelvin's new flow (2026-12-10). Mockups: project files `mockups-v1.8/`.
 - All the new modes' timings and sizes (`unit`, `wf`/`hf`) were tuned on paper. Play-test them in a living room and on the iPhone Duo in portrait.
 
 ## Next
-1. Kelvin plays 1.10.0 (once he OKs the build). Tune music levels, the hold time and the face thresholds from his feedback.
+1. Kelvin plays 1.10.0. Check the TV gets its own screen (if it still mirrors inside LiveContainer, a Sideloadly install tells whether LiveContainer is the cause), then tune Dodge & Grab, music levels, the hold time and the face thresholds from his feedback.
 2. The review's P2 (fairness, needs a playtest where people cross paths), then P3 (smoothness and heat) as its own build.
 3. Merge this branch to `main` once Kelvin is happy.
