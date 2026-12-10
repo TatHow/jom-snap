@@ -10,7 +10,7 @@ struct PhoneRootView: View {
 
     var body: some View {
         ZStack {
-            if engine.tvConnected && !engine.settings.tabletop && engine.phase != .title {
+            if engine.tvConnected && !engine.settings.tabletop {
                 // The TV shows the game. Keep the phone dark (saves battery and heat); tap for controls.
                 Color.black.ignoresSafeArea()
                 VStack(spacing: 8) {
@@ -24,7 +24,7 @@ struct PhoneRootView: View {
                 .onDisappear { ScreenDimmer.restore() }
             } else {
                 GameScreenView(engine: engine, isTV: false, boost: engine.settings.tabletop ? 1.25 : 1,
-                               onPlayers: { panel = .players })
+                               onPlayers: { panel = .players }, onGallery: { panel = .gallery })
                 GearButton { panel = engine.phase == .title || engine.phase == .setup ? .settings : .home }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                     .padding(.top, 14)
@@ -39,7 +39,7 @@ struct PhoneRootView: View {
         .animation(Theme.bounce, value: panel)
         .onChange(of: panel) { _, now in
             // Dim again when the controls close while the TV is playing.
-            if now == nil && engine.tvConnected && !engine.settings.tabletop && engine.phase != .title { ScreenDimmer.dim() }
+            if now == nil && engine.tvConnected && !engine.settings.tabletop { ScreenDimmer.dim() }
         }
         .persistentSystemOverlays(.hidden)
     }

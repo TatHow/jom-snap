@@ -32,7 +32,8 @@ targets:
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
         UIApplicationSceneManifest:
-          UIApplicationSupportsMultipleScenes: false
+          # Must be true, or iOS never creates the TV scene and just mirrors the phone over AirPlay.
+          UIApplicationSupportsMultipleScenes: true
           UISceneConfigurations:
             UIWindowSceneSessionRoleApplication:
               - UISceneConfigurationName: Phone

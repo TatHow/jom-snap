@@ -7,12 +7,13 @@ struct GameScreenView: View {
     var boost: CGFloat = 1
     /// Tap targets that only exist on the phone (the TV can't be touched).
     var onPlayers: (() -> Void)?
+    var onGallery: (() -> Void)?
 
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
             GeometryReader { geo in
-                GameCanvas(engine: engine, size: geo.size, boost: boost, onPlayers: onPlayers)
+                GameCanvas(engine: engine, size: geo.size, boost: boost, onPlayers: onPlayers, onGallery: onGallery)
                     .onAppear { reportAspect(geo.size) }
                     .onChange(of: geo.size) { _, s in reportAspect(s) }
                     .onChange(of: engine.tvConnected) { _, _ in reportAspect(geo.size) }
@@ -36,6 +37,7 @@ struct GameCanvas: View {
     let size: CGSize
     var boost: CGFloat = 1
     var onPlayers: (() -> Void)?
+    var onGallery: (() -> Void)?
 
     private var portrait: Bool { size.height > size.width }
     /// UI scale so text and panels fit whatever the screen shape is (designed at 1280×720, or 760×1280 upright).
@@ -250,7 +252,7 @@ struct GameCanvas: View {
                 MessageCard(scale: scale, title: "Camera access needed",
                             text: "Jom Snap! needs the camera to see players. Turn it on in Settings > Privacy & Security > Camera > Jom Snap!.")
             case .title:
-                TitleOverlay(engine: engine, scale: scale, size: size, onPlayers: onPlayers)
+                TitleOverlay(engine: engine, scale: scale, size: size, onPlayers: onPlayers, onGallery: onGallery)
             case .setup:
                 StagingOverlay(engine: engine, scale: scale, size: size)
             case .modeIntro:
