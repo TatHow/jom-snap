@@ -2,12 +2,12 @@
 
 Update this file at the end of every session: what changed, what's unverified, and what's next.
 
-## Current state (2026-12-10: 1.10.1 (14) on branch `claude/v1.7-portrait-new-games`, not built yet; v1.10.0 released)
-- Releases: v1.10.0 (current, built with Xcode 27.2 from 79cc74d) and v1.9.0. The build's release job prunes anything older; this cloud session can't delete releases itself. Give Kelvin the direct IPA link (`releases/download/v<ver>/JomSnap-v<ver>.ipa`): LiveContainer can't install from the release page.
+## Current state (2026-12-10: 1.10.1 (14) released as v1.10.1, from branch `claude/v1.7-portrait-new-games`)
+- Releases: v1.10.1 (current, built with Xcode 27.2 from eb3d25d, binary UUID 17A7434C-4028-3BCE-841F-8BF4A60CB3C6; its dSYM is also in the Claude project files, v1.10.1/JomSnap-v1.10.1-dSYM.zip) and v1.10.0. The build's release job prunes anything older; this cloud session can't delete releases itself. Give Kelvin the direct IPA link (`releases/download/v<ver>/JomSnap-v<ver>.ipa`): LiveContainer can't install from the release page.
 - Built 2026-12-10 17:00 UTC with Kelvin's OK, after he saw the Dodge & Grab clips. The first try sat 15 minutes without an `xcode-27` machine and was cancelled; re-running the failed job got one straight away. Kelvin is to play it on his iPhone Duo (iOS 27), mainly the TV screen over AirPlay and the new Dodge & Grab.
 - Not merged to `main` yet: Kelvin merges once he's happy after playing.
 
-## 1.10.1 (crash log, 2026-12-10)
+## 1.10.1 (crash log, released as v1.10.1, 2026-12-10)
 - Kelvin: 1.10.0 crashed after turning the iPhone Duo between landscape and portrait and folding and opening it several times. He couldn't find iOS's crash report (inside LiveContainer a crash is filed under LiveContainer), so he asked for a log in the app's own data folder.
 - **The game's own log** (`App/Diagnostics.swift`): Documents/Logs/JomSnap-log.txt (over 1 MB it becomes JomSnap-log-older.txt). Shown in the Files app (`UIFileSharingEnabled`, `LSSupportsOpeningDocumentsInPlace`; nothing else lives in Documents, profiles are in Application Support). Notes launches (version, iOS, device model, binary UUID and load address), screens connecting and resizing (rotation, fold), device orientation, allowed orientations, TV mode, camera on/off/opened/rotated/errors/interruptions, audio route changes and engine restarts, game steps, heat, pauses, memory warnings. Every line has the memory use.
 - **Crash catcher**: stderr goes into the log (Swift writes "Fatal error: ..." there before crashing); handlers for SIGTRAP, SIGABRT, SIGSEGV, SIGBUS, SIGILL, SIGFPE write a backtrace on their own stack, then hand the signal back so iOS still files its report; uncaught exceptions are logged with their reason. A crash leaves a mark, so Settings shows "Last crash" next time. iOS's own crash and hang reports (MetricKit) are saved next to the log as ios-report-*.json.
