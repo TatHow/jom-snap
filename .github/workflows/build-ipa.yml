@@ -64,8 +64,10 @@ jobs:
             -destination 'generic/platform=iOS' \
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
-            build | tee build.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
-          test -d build/Build/Products/Release-iphoneos/JomSnap.app
+            build > build.log 2>&1 || { grep -E "error:" build.log | sort -u | head -50; echo "BUILD FAILED"; exit 1; }
+          grep -E "\*\* BUILD (SUCCEEDED|FAILED)" build.log || true
+          # A failed compile can still leave an .app folder with only resources in it, so check for the binary.
+          test -x build/Build/Products/Release-iphoneos/JomSnap.app/JomSnap
 
       - name: Show compile errors
         if: failure()

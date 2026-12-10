@@ -144,26 +144,25 @@ struct GameCanvas: View {
 
     private func revealLabels(_ snap: Snapshot) -> some View {
         let rise = CGFloat(min(1, engine.elapsed / 1.2)) * 60 * scale
+        let pop = 0.6 + 0.4 * min(1, engine.elapsed / 0.35)
+        let ids = Array(snap.results.keys.sorted())
         return ZStack {
-            ForEach(Array(snap.results.keys.sorted()), id: \.self) { id in
-                if let r = snap.results[id], let pose = snap.poses[id], let head = pose.head {
-                    VStack(spacing: 2 * scale) {
-                        Text(r.total > 0 ? "+\(r.total)" : "\(r.total)")
-                            .font(Theme.font(70 * scale, .black))
-                            .foregroundStyle(r.total >= 0 ? Theme.mint : Theme.coral)
-                            .outlined(.white, width: 3 * scale)
-                        Text(r.note)
-                            .font(Theme.font(22 * scale, .heavy))
-                            .foregroundStyle(Theme.navy)
-                            .padding(.horizontal, 12 * scale).padding(.vertical, 4 * scale)
-                            .background(Capsule().fill(Color.white))
-                    }
-                    .scaleEffect(0.6 + 0.4 * min(1, engine.elapsed / 0.35))
-                    .position(x: head.x * world.width, y: max(60 * scale, head.y * world.height - 90 * scale) - rise)
+            ForEach(ids, id: \.self) { id in
+                if let r = snap.results[id], let head = snap.poses[id]?.head {
+                    RevealLabel(result: r, scale: scale)
+                        .scaleEffect(pop)
+                        .position(revealPoint(head, rise: rise))
                 }
             }
         }
         .frame(width: world.width, height: world.height)
+    }
+
+    /// Where a player's points float: above their head, kept on screen.
+    private func revealPoint(_ head: CGPoint, rise: CGFloat) -> CGPoint {
+        let x = head.x * world.width
+        let y = max(60 * scale, head.y * world.height - 90 * scale) - rise
+        return CGPoint(x: x, y: y)
     }
 
     // MARK: HUD
@@ -315,5 +314,30 @@ struct SnapshotCard: View {
             }
         }
         .aspectRatio(CGFloat(snapshot.image.width) / CGFloat(max(1, snapshot.image.height)), contentMode: .fit)
+    }
+}
+
+/// The points and note that float up from a player at the reveal. Its own view so the Swift type checker
+/// (Xcode 26) doesn't time out on one big expression.
+struct RevealLabel: View {
+    let result: RoundResult
+    let scale: CGFloat
+
+    private var points: String { result.total > 0 ? "+\(result.total)" : "\(result.total)" }
+    private var color: Color { result.total >= 0 ? Theme.mint : Theme.coral }
+
+    var body: some View {
+        VStack(spacing: 2 * scale) {
+            Text(points)
+                .font(Theme.font(70 * scale, .black))
+                .foregroundStyle(color)
+                .outlined(.white, width: 3 * scale)
+            Text(result.note)
+                .font(Theme.font(22 * scale, .heavy))
+                .foregroundStyle(Theme.navy)
+                .padding(.horizontal, 12 * scale)
+                .padding(.vertical, 4 * scale)
+                .background(Capsule().fill(Color.white))
+        }
     }
 }

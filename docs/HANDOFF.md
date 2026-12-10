@@ -4,7 +4,7 @@ Update this file at the end of every session: what changed, what's unverified, a
 
 ## Current state (2026-12-10, v1.7.0 on branch `claude/v1.7-portrait-new-games`)
 - Released builds: v1.7.0 (current, built from this branch on 2026-12-10 after Kelvin confirmed) and v1.6.0. The build's cleanup step deleted everything older.
-- It compiled on the first CI run with both toolchains (latest Xcode and Xcode 16). It has not been play-tested on a device yet. The mockups are in the Claude project files under `mockups-v1.7/`.
+- Only the `-xcode16` IPA works. The Xcode 26 build has failed since at least v1.6: the type checker timed out on the reveal-label expression in `GameScreenView.swift`, and the workflow hid the failure (`|| true`) and shipped an IPA with no binary. 1.7.1 on this branch splits that expression and makes the workflow fail properly; it still needs to be built after Kelvin confirms. It has not been play-tested on a device yet. The mockups are in the Claude project files under `mockups-v1.7/`.
 
 ## What v1.7 adds
 - Nine new games, all on the same engine: Hole in the Wall, Laser Grid, Mirror Me, Paint Splat, Hot Potato, Rubber Band Jump (lompat getah), Team Shape, Rhythm Dodge, Boss Battle. Also Party mode (3 random games, one scoreboard).
