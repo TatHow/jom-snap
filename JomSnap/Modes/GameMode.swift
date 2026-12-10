@@ -123,43 +123,61 @@ enum ModeKind: String, CaseIterable, Identifiable {
 enum MenuTile: Hashable {
     case mode(ModeKind)
     case party
-    /// Goes to another page of games.
-    case page(Int)
 }
 
-/// The game menu in pages of up to 6 tiles, so each tile stays big enough to point at.
+/// The game picker in pages: one row of 5 across the top of the screen (landscape), or 2 × 2 (portrait),
+/// so players stay visible below it. The left and right arrows move between pages and wrap around.
 enum MenuPages {
-    static let pages: [[MenuTile]] = [
-        [.mode(.boxDodge), .mode(.holeInWall), .mode(.statueTag), .mode(.funnyFaces), .party, .page(1)],
-        [.mode(.laserGrid), .mode(.mirrorMe), .mode(.paintSplat), .mode(.hotPotato), .mode(.rubberBand), .page(2)],
-        [.mode(.teamShape), .mode(.rhythmDodge), .mode(.bossBattle), .page(0)],
-    ]
+    static let all: [MenuTile] = [.mode(.boxDodge), .mode(.holeInWall), .mode(.statueTag), .mode(.funnyFaces), .party,
+                                  .mode(.laserGrid), .mode(.mirrorMe), .mode(.paintSplat), .mode(.hotPotato), .mode(.rubberBand),
+                                  .mode(.teamShape), .mode(.rhythmDodge), .mode(.bossBattle)]
 
-    static func tiles(_ page: Int) -> [MenuTile] { pages[max(0, min(pages.count - 1, page))] }
+    static func perPage(portrait: Bool) -> Int { portrait ? 4 : 5 }
+
+    static func pageCount(_ total: Int, portrait: Bool) -> Int {
+        max(1, (total + perPage(portrait: portrait) - 1) / perPage(portrait: portrait))
+    }
+
+    /// The indexes (into a list of `total` items) shown on one page.
+    static func range(_ page: Int, total: Int, portrait: Bool) -> Range<Int> {
+        let n = perPage(portrait: portrait)
+        let p = max(0, min(pageCount(total, portrait: portrait) - 1, page))
+        return (p * n)..<min(total, p * n + n)
+    }
+
+    static func tiles(_ page: Int, portrait: Bool) -> [MenuTile] {
+        Array(all[range(page, total: all.count, portrait: portrait)])
+    }
 }
 
-/// Where menu tiles sit, in normalized screen coordinates.
-/// Up to 6 tiles: 3 × 2 (landscape) or 2 × 3 (portrait). More (the 10 stages): 5 × 2 or 2 × 5.
+/// Where the staging screen's tiles and arrows sit, in normalized screen coordinates (0...1 of the screen
+/// the players watch). Kelvin wants the picker along the top, so the players stay in view underneath.
 enum MenuLayout {
     static func rect(_ i: Int, count: Int, portrait: Bool = false) -> CGRect {
-        let cols: Int, rows: Int
-        if count <= 6 {
-            cols = portrait ? 2 : 3
-            rows = portrait ? 3 : 2
-        } else {
-            cols = portrait ? 2 : 5
-            rows = portrait ? 5 : 2
-        }
-        let top: CGFloat = portrait ? 0.2 : 0.24, bottom: CGFloat = portrait ? 0.95 : 0.95
-        let margin: CGFloat = 0.04, gapX: CGFloat = portrait ? 0.04 : 0.025, gapY: CGFloat = portrait ? 0.02 : 0.035
-        let w = (1 - 2 * margin - gapX * CGFloat(cols - 1)) / CGFloat(cols)
+        let cols = portrait ? 2 : 5
+        let rows = portrait ? 2 : 1
+        let left: CGFloat = portrait ? 0.17 : 0.12, right: CGFloat = 1 - left
+        let top: CGFloat = portrait ? 0.1 : 0.13, bottom: CGFloat = portrait ? 0.4 : 0.42
+        let gapX: CGFloat = portrait ? 0.03 : 0.015, gapY: CGFloat = 0.015
+        let w = (right - left - gapX * CGFloat(cols - 1)) / CGFloat(cols)
         let h = (bottom - top - gapY * CGFloat(rows - 1)) / CGFloat(rows)
+        // A short last page stays centered.
+        let inRow = portrait ? min(cols, count - (i / cols) * cols) : count
+        let shift = CGFloat(cols - max(1, min(cols, inRow))) * (w + gapX) / 2
         let row = i / cols, col = i % cols
-        return CGRect(x: margin + CGFloat(col) * (w + gapX), y: top + CGFloat(row) * (h + gapY), width: w, height: h)
+        return CGRect(x: left + shift + CGFloat(col) * (w + gapX), y: top + CGFloat(row) * (h + gapY), width: w, height: h)
     }
 
     static func tileIndex(at p: CGPoint, count: Int, portrait: Bool = false) -> Int? {
         (0..<count).first { rect($0, count: count, portrait: portrait).contains(p) }
+    }
+
+    /// The left (-1) or right (1) arrow, level with the tiles. A bit larger than it looks, so it's easy to hit.
+    static func arrowRect(_ d: Int, portrait: Bool = false) -> CGRect {
+        let w: CGFloat = portrait ? 0.16 : 0.11, h: CGFloat = portrait ? 0.14 : 0.26
+        let cy: CGFloat = portrait ? 0.25 : 0.275
+        let x: CGFloat = d < 0 ? 0.0 : 1 - w
+        return CGRect(x: x, y: cy - h / 2, width: w, height: h)
     }
 }
 

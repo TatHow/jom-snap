@@ -2,9 +2,19 @@
 
 Update this file at the end of every session: what changed, what's unverified, and what's next.
 
-## Current state (2026-12-10, 1.7.1 on branch `claude/v1.7-portrait-new-games`, not built yet)
+## Current state (2026-12-10: v1.7.1 released from branch `claude/v1.7-portrait-new-games`; 1.8 work continues there, not built)
 - Released builds: v1.7.0 (current, built from this branch on 2026-12-10 after Kelvin confirmed) and v1.6.0. The build's cleanup step deleted everything older.
 - Only the `-xcode16` IPA works. The Xcode 26 build has failed since at least v1.6: the type checker timed out on the reveal-label expression in `GameScreenView.swift`, and the workflow hid the failure (`|| true`) and shipped an IPA with no binary. 1.7.1 on this branch splits that expression and makes the workflow fail properly; it still needs to be built after Kelvin confirms. It has not been play-tested on a device yet. The mockups are in the Claude project files under `mockups-v1.7/`.
+
+## 1.8 work in progress (on the same branch, after v1.7.1 was released)
+Kelvin's new flow (2026-12-10). Mockups: project files `mockups-v1.8/`.
+- **Title screen** (`Phase.title`, `TitleOverlay`): camera off; big Start; saved players bottom right (first 4, then "+N", tap → players page on the phone); gear on the phone.
+- **Start** (`GameEngine.startFromTitle`) asks for camera access, turns the camera on (default now ultra-wide) and opens the **staging screen** (`Phase.setup`, `StagingOverlay`). There is no separate menu phase or "raise both hands to lock in" any more: picking a game locks in whoever is in frame (`lockPlayers`).
+- Staging keeps matching faces to profiles (every 0.35 s until each person has 3 looks, then every 2 s), with see-through profile pictures over heads. The old "settled" lock is gone, so wrong early guesses fix themselves. Still no visible face checks once a game starts.
+- **Game picker along the top** (Kelvin: "top, not the middle"): one row of 5 tiles (landscape) or 2 × 2 (portrait), see-through, with ◀ ▶ arrows that wrap (`MenuPages`, `MenuLayout`). Dodge & Grab's stages page the same way; ◀ on the first stage page goes back.
+- **Hand pointer** (Kelvin: "literal hand location, no virtual hand"): the main player's right wrist (left only if the right isn't seen), pushed a little toward the fingers, mapped from camera to screen with the same fill-crop the view uses (`GameEngine.screenPoint`, `viewAspect` reported by the TV view, or the phone in tabletop). It only counts with the forearm raised (wrist above elbow). Hold 5 s on a tile or arrow to pick (`GameEngine.pickHold`). Unverified: Vision's left/right with a mirrored picture (`Gestures.pointingHand` swaps them when `mirrorView` is on).
+- **Phone menus are all themed** now (`PhoneViews.swift`): our own page stack (`PanelHost`/`PanelPage`) instead of NavigationStack, cards/toggles/pill choices instead of Form, "tap again to confirm" instead of alerts. Players page is a card grid with drag and drop (`.draggable`/`.dropDestination`, `ProfileStore.move(_:to:)`), edit page with retake photo (`ProfileStore.updatePhoto`).
+- Free art: kenney.nl was allowed in the cloud environment for CC0 packs. None is bundled yet.
 
 ## What v1.7 adds
 - Nine new games, all on the same engine: Hole in the Wall, Laser Grid, Mirror Me, Paint Splat, Hot Potato, Rubber Band Jump (lompat getah), Team Shape, Rhythm Dodge, Boss Battle. Also Party mode (3 random games, one scoreboard).
@@ -33,5 +43,5 @@ Update this file at the end of every session: what changed, what's unverified, a
 - All the new modes' timings and sizes (`unit`, `wf`/`hf`) were tuned on paper. Play-test them in a living room and on the iPhone Duo in portrait.
 
 ## Next
-1. Build 1.7.1 once Kelvin confirms (mockups: project files `mockups-v1.7.1/`), then Kelvin play-tests. Then tune thresholds and timings from his feedback.
+1. Kelvin reviews the 1.8 mockups; bump to 1.8.0 and build only when he confirms. Then tune thresholds and timings from his feedback.
 2. Merge this branch to `main` once Kelvin is happy.

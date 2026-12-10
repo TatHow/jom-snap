@@ -131,27 +131,19 @@ enum Gestures {
         }
     }
 
-    /// A wrist raised above its shoulder (starts the menu cursor).
-    static func raisedWrist(_ p: Pose) -> CGPoint? {
-        var best: CGPoint?
-        if let w = p[.leftWrist], let s = p[.leftShoulder], w.y < s.y { best = w }
-        if let w = p[.rightWrist], let s = p[.rightShoulder], w.y < s.y, w.y < (best?.y ?? 2) { best = w }
-        return best
-    }
-
-    /// The higher wrist while it is above the hips (keeps the cursor going once started).
-    static func activeWrist(_ p: Pose) -> CGPoint? {
-        guard let hip = p.hipMid else { return raisedWrist(p) }
-        let wrists = [p[.leftWrist], p[.rightWrist]].compactMap { $0 }.filter { $0.y < hip.y - 0.02 }
-        return wrists.min(by: { $0.y < $1.y })
-    }
-
-    /// Maps a wrist to a screen position relative to the body, so a player far from the camera can still reach every tile.
-    static func cursor(for wrist: CGPoint, in p: Pose) -> CGPoint? {
-        guard let sm = p.shoulderMid, let hm = p.hipMid else { return nil }
-        let torso = max(0.04, hm.y - sm.y)
-        let dx = (wrist.x - sm.x) / torso
-        let dy = (wrist.y - sm.y) / torso
-        return CGPoint(x: min(1, max(0, 0.5 + dx * 0.33)), y: min(1, max(0, 0.45 + dy * 0.45)))
+    /// Where the main player's pointing hand really is (camera coordinates), or nil if it isn't up.
+    /// The right hand, or the left one if the right can't be seen. The point sits a little past the wrist,
+    /// toward the fingers. The forearm has to be raised (wrist above the elbow), so a hand resting at
+    /// someone's side never picks anything by accident.
+    static func pointingHand(_ p: Pose, mirrored: Bool) -> CGPoint? {
+        // A mirrored picture swaps which side Vision calls right and left.
+        let right: (Joint, Joint) = mirrored ? (.leftWrist, .leftElbow) : (.rightWrist, .rightElbow)
+        let left: (Joint, Joint) = mirrored ? (.rightWrist, .rightElbow) : (.leftWrist, .leftElbow)
+        // The left hand only takes over when the right one isn't seen at all.
+        let (w, e) = p[right.0] != nil ? right : left
+        guard let wrist = p[w] else { return nil }
+        guard let elbow = p[e] else { return wrist }
+        guard wrist.y < elbow.y + p.height * 0.02 else { return nil }
+        return CGPoint(x: wrist.x + (wrist.x - elbow.x) * 0.3, y: wrist.y + (wrist.y - elbow.y) * 0.3)
     }
 }

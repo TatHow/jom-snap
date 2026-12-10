@@ -1,63 +1,64 @@
 import SwiftUI
 
-/// The phone screen. With a TV connected the phone shows host controls; without one it shows the game.
+// Every phone screen uses the game's own look (sky gradient, white cards with a colored lip, chunky
+// rounded type) instead of iOS lists and navigation bars. Kelvin asked for no iOS-style menus.
+
+/// The phone screen. With a TV connected the phone is the remote; without one it shows the game.
 struct PhoneRootView: View {
     @ObservedObject var engine: GameEngine
-    @State private var showPanel = false
+    @State private var panel: PanelPage?
 
     var body: some View {
-        Group {
-            if engine.tvConnected && !engine.settings.tabletop {
-                // The TV shows the game. Keep the phone dark (saves battery and heat); tap to show host controls.
-                ZStack {
-                    Color.black.ignoresSafeArea()
-                    if showPanel {
-                        NavigationStack {
-                            HostPanel(engine: engine)
-                                .toolbar {
-                                    ToolbarItem(placement: .confirmationAction) { Button("Hide") { showPanel = false } }
-                                }
-                        }
-                        .preferredColorScheme(.dark)
-                    } else {
-                        VStack(spacing: 8) {
-                            Image(systemName: "tv").font(.system(size: 28))
-                            Text("Playing on TV · tap for controls").font(.footnote)
-                        }
-                        .foregroundStyle(Color.white.opacity(0.18))
-                    }
+        ZStack {
+            if engine.tvConnected && !engine.settings.tabletop && engine.phase != .title {
+                // The TV shows the game. Keep the phone dark (saves battery and heat); tap for controls.
+                Color.black.ignoresSafeArea()
+                VStack(spacing: 8) {
+                    Image(systemName: "tv").font(.system(size: 28))
+                    Text("Playing on TV · tap for controls").font(Theme.font(15, .bold))
                 }
+                .foregroundStyle(Color.white.opacity(0.25))
                 .contentShape(Rectangle())
-                .onTapGesture { if !showPanel { showPanel = true } }
+                .onTapGesture { panel = .home }
                 .onAppear { ScreenDimmer.dim() }
                 .onDisappear { ScreenDimmer.restore() }
-                .onChange(of: showPanel) { _, shown in shown ? ScreenDimmer.restore() : ScreenDimmer.dim() }
             } else {
-                ZStack(alignment: .topTrailing) {
-                    GameScreenView(engine: engine, isTV: false, boost: engine.settings.tabletop ? 1.25 : 1)
-                    Button {
-                        showPanel = true
-                    } label: {
-                        Image(systemName: "slider.horizontal.3")
-                            .font(.system(size: 20, weight: .bold))
-                            .foregroundStyle(.white)
-                            .padding(12)
-                            .background(Circle().fill(Color.black.opacity(0.5)))
-                    }
+                GameScreenView(engine: engine, isTV: false, boost: engine.settings.tabletop ? 1.25 : 1,
+                               onPlayers: { panel = .players })
+                GearButton { panel = engine.phase == .title || engine.phase == .setup ? .settings : .home }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                     .padding(.top, 14)
-                    .padding(.trailing, 24)
-                }
-                .sheet(isPresented: $showPanel) {
-                    NavigationStack {
-                        HostPanel(engine: engine)
-                            .toolbar {
-                                ToolbarItem(placement: .confirmationAction) { Button("Done") { showPanel = false } }
-                            }
-                    }
-                }
+                    .padding(.trailing, 20)
+            }
+            if let page = panel {
+                PanelHost(engine: engine, start: page) { panel = nil }
+                    .transition(.move(edge: .bottom))
+                    .onAppear { ScreenDimmer.restore() }
             }
         }
+        .animation(Theme.bounce, value: panel)
+        .onChange(of: panel) { _, now in
+            // Dim again when the controls close while the TV is playing.
+            if now == nil && engine.tvConnected && !engine.settings.tabletop && engine.phase != .title { ScreenDimmer.dim() }
+        }
         .persistentSystemOverlays(.hidden)
+    }
+}
+
+/// Round white gear button, the same everywhere.
+struct GearButton: View {
+    var symbol = "gearshape.fill"
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 24, weight: .black))
+                .foregroundStyle(Theme.navy)
+                .frame(width: 54, height: 54)
+                .background(Circle().fill(Color.white).shadow(color: Theme.navy.opacity(0.4), radius: 0, x: 0, y: 5))
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -83,402 +84,678 @@ enum ScreenDimmer {
     }
 }
 
-/// Tap controls for the host: a fallback for setup and accessibility.
-struct HostPanel: View {
+// MARK: - Panel pages (our own simple navigation, no iOS navigation bar)
+
+enum PanelPage: Hashable {
+    case home, settings, players, newPlayer, editPlayer(UUID), retake(UUID), gallery, snapshot(UUID)
+}
+
+struct PanelHost: View {
     @ObservedObject var engine: GameEngine
+    let close: () -> Void
+    @State private var stack: [PanelPage]
+
+    init(engine: GameEngine, start: PanelPage, close: @escaping () -> Void) {
+        self.engine = engine
+        self.close = close
+        _stack = State(initialValue: [start])
+    }
 
     var body: some View {
-        Form {
-            Section("Game") {
-                Text(statusText).font(.subheadline).foregroundStyle(.secondary)
-                switch engine.phase {
-                case .setup:
-                    Button("Start with \(engine.players.count) player\(engine.players.count == 1 ? "" : "s")") { engine.lockPlayers() }
-                        .disabled(engine.players.isEmpty)
-                case .menu:
-                    ForEach(BoxStage.allCases) { stage in
-                        Button {
-                            engine.pick(stage: stage)
-                        } label: {
-                            Label("Dodge & Grab \(stage.number): \(stage.title) " + String(repeating: "★", count: engine.stageStars[stage.rawValue] ?? 0),
-                                  systemImage: ModeKind.boxDodge.symbol)
-                        }
-                    }
-                    Button {
-                        engine.startParty()
-                    } label: {
-                        Label("Party mode (3 random games)", systemImage: "party.popper.fill")
-                    }
-                    ForEach(ModeKind.allCases.filter { $0 != .boxDodge }) { kind in
-                        Button {
-                            engine.startMatch(kind)
-                        } label: {
-                            Label("Play \(kind.title)", systemImage: kind.symbol)
-                        }
-                    }
-                case .results:
-                    Button("Play again") { engine.startMatch() }
-                    if engine.mode.kind == .boxDodge && !engine.isParty, let next = engine.nextStage {
-                        Button("Next stage: \(next.title)") { engine.pick(stage: next) }
-                    }
-                    Button("Game menu") { engine.openMenu() }
-                    Button("New players") { engine.redoSetup() }
-                case .needsCamera:
-                    Button("Open Settings") {
-                        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
-                    }
-                default:
-                    Button(engine.isPaused ? "Resume" : "Pause") { engine.togglePause() }
-                    Button("Skip ahead") { engine.skip() }
-                    Button("End match", role: .destructive) { engine.endMatch() }
-                }
-                if engine.phase != .setup && engine.phase != .results {
-                    Button("New players") { engine.redoSetup() }
-                }
-            }
-
-            if engine.phase == .setup && !engine.players.isEmpty && !ProfileStore.shared.profiles.isEmpty {
-                Section {
-                    ForEach(engine.players) { p in
-                        Picker(selection: Binding(get: { p.profileID }, set: { engine.setProfile($0, for: p.id) })) {
-                            Text("Guest").tag(UUID?.none)
-                            ForEach(ProfileStore.shared.profiles) { prof in
-                                Text(prof.name).tag(UUID?.some(prof.id))
-                            }
-                        } label: {
-                            HStack(spacing: 10) {
-                                AvatarView(player: p, size: 36)
-                                Text("Player \(p.id + 1)")
-                                if engine.mainPlayer?.id == p.id {
-                                    Image(systemName: "crown.fill").foregroundStyle(Theme.sun)
-                                }
-                                if engine.manualProfiles.contains(p.id) {
-                                    Image(systemName: "hand.tap.fill").foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                    }
-                } header: {
-                    Text("Who's who")
-                } footer: {
-                    Text("Players are matched to saved profiles by face while they get ready. If one is wrong, pick the right profile here. Once the game starts, each player keeps their profile and the game follows their body. The crown marks the main player, who runs menus, pause and skip: the highest-priority person in frame. Set the priority order by dragging profiles on the Profiles screen.")
-                }
-            }
-
-            Section("Players") {
-                NavigationLink {
-                    ProfilesView(engine: engine)
-                } label: {
-                    Label("Profiles (\(ProfileStore.shared.profiles.count))", systemImage: "person.crop.circle.badge.checkmark")
-                }
-            }
-
-            Section("Snapshots") {
-                NavigationLink("Snapshot gallery (\(engine.snapshots.count))") { GalleryView(engine: engine) }
-            }
-
-            Section {
-                Label(engine.settings.tabletop ? "Tabletop mode" : "TV mode",
-                      systemImage: engine.settings.tabletop ? "iphone.gen3" : "tv")
-            } footer: {
-                Text(engine.settings.tabletop
-                     ? "No TV connected: the game plays on this screen with the back wide camera, upper body and faces. Turn on AirPlay Screen Mirroring to switch to TV mode."
-                     : "AirPlay is on: the TV shows the game and players use their whole body. Turn AirPlay off to switch to tabletop mode.")
-            }
-
-            Section("Settings") {
-                if engine.settings.tabletop {
-                    Picker("Tabletop screen", selection: $engine.settings.tabletopOrientation) {
-                        ForEach(TabletopOrientation.allCases) { Text($0.label).tag($0) }
-                    }
-                }
-                Picker("Camera", selection: $engine.settings.camera) {
-                    ForEach(CameraChoice.allCases) { Text($0.label).tag($0) }
-                }
-                Toggle("Mirror view", isOn: $engine.settings.mirrorView)
-                Picker("Camera rotation", selection: $engine.settings.cameraRotation) {
-                    Text("Auto").tag(-1)
-                    Text("0°").tag(0)
-                    Text("90°").tag(90)
-                    Text("180°").tag(180)
-                    Text("270°").tag(270)
-                }
-                Stepper("Rounds per match: \(engine.settings.roundsPerMatch)", value: $engine.settings.roundsPerMatch, in: 3...10)
-                VStack(alignment: .leading) {
-                    Text("TV delay: \(engine.settings.tvDelay, specifier: "%.1f") s")
-                    Slider(value: $engine.settings.tvDelay, in: 0...1.5, step: 0.1)
-                }
-                Toggle("Upper body only (small rooms)", isOn: $engine.settings.upperBodyOnly)
-                Toggle("Announcer voice", isOn: $engine.settings.announcer)
-            }
-
-            Section {
-                Text("Gestures: raise both hands to lock in or open the game menu. In the menu, raise a hand to point and hold still to pick. Only the main player (the crown: the highest-priority profile in frame, set by dragging on the Profiles screen) can pause or skip, and only between rounds: cross your forearms in an X in front of your chest for 2 s to pause (a Pausing meter shows first), or hold a T-pose for 1 s to skip ahead. Anyone raises both hands to carry on. The Pause button here works any time.")
-                Text("Privacy: all camera processing stays on this iPhone. Guest face pictures are kept only while the app is open. Profiles (name, picture and face prints for recognition) are saved on this iPhone only when you create one, and you can delete them any time. Snapshots are saved only when you tap Save.")
-            }
-            .font(.footnote)
-            .foregroundStyle(.secondary)
+        let page = stack.last ?? .home
+        ThemeScreen(title: title(page), back: stack.count > 1 ? { stack.removeLast() } : nil, close: close) {
+            content(page)
         }
-        .navigationTitle("Jom Snap!")
-        .navigationBarTitleDisplayMode(.inline)
+        .animation(Theme.bounce, value: stack)
+    }
+
+    private func push(_ p: PanelPage) { stack.append(p) }
+    private func pop() { if stack.count > 1 { stack.removeLast() } else { close() } }
+
+    private func title(_ p: PanelPage) -> String {
+        switch p {
+        case .home: return "Controls"
+        case .settings: return "Settings"
+        case .players: return "Players"
+        case .newPlayer: return "New player"
+        case .editPlayer: return "Edit player"
+        case .retake: return "New photo"
+        case .gallery: return "Snapshots"
+        case .snapshot: return "Snapshot"
+        }
+    }
+
+    @ViewBuilder private func content(_ p: PanelPage) -> some View {
+        switch p {
+        case .home: HomePanel(engine: engine, push: push, close: close)
+        case .settings: SettingsPanel(engine: engine, push: push, close: close)
+        case .players: PlayersPanel(engine: engine, push: push)
+        case .newPlayer: CapturePanel(engine: engine, retakeID: nil, done: pop)
+        case let .editPlayer(id): EditPlayerPanel(engine: engine, profileID: id, push: push, done: pop)
+        case let .retake(id): CapturePanel(engine: engine, retakeID: id, done: pop)
+        case .gallery: GalleryPanel(engine: engine, push: push)
+        case let .snapshot(id): SnapshotPanel(engine: engine, snapshotID: id, done: pop)
+        }
+    }
+}
+
+// MARK: - Themed building blocks
+
+/// Full-screen page: sky gradient, a big outlined title, round back and close buttons.
+struct ThemeScreen<Content: View>: View {
+    let title: String
+    var back: (() -> Void)?
+    var close: (() -> Void)?
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        ZStack {
+            Theme.sky.ignoresSafeArea()
+            VStack(spacing: 0) {
+                HStack {
+                    if let back {
+                        GearButton(symbol: "arrowtriangle.backward.fill", action: back)
+                    } else {
+                        Color.clear.frame(width: 54, height: 54)
+                    }
+                    Spacer()
+                    Text(title)
+                        .font(Theme.font(34, .black)).foregroundStyle(.white)
+                        .outlined(Theme.navy, width: 2.5)
+                        .lineLimit(1).minimumScaleFactor(0.6)
+                    Spacer()
+                    if let close {
+                        GearButton(symbol: "xmark", action: close)
+                    } else {
+                        Color.clear.frame(width: 54, height: 54)
+                    }
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 12)
+                .padding(.bottom, 8)
+                ScrollView {
+                    VStack(spacing: 30) { content() }
+                        .padding(.horizontal, 16)
+                        .padding(.top, 22)
+                        .padding(.bottom, 40)
+                        .frame(maxWidth: 720)
+                        .frame(maxWidth: .infinity)
+                }
+            }
+        }
+    }
+}
+
+/// White card with a colored lip and a pill title sitting on its top edge.
+struct ThemeCard<Content: View>: View {
+    let title: String
+    var color: Color = Theme.coral
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) { content() }
+            .padding(.horizontal, 18).padding(.top, 22).padding(.bottom, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 26).fill(Color.white).shadow(color: color, radius: 0, x: 0, y: 7))
+            .overlay(alignment: .topLeading) {
+                Text(title)
+                    .font(Theme.font(18, .black)).foregroundStyle(.white)
+                    .outlined(Theme.navy.opacity(0.5), width: 1)
+                    .padding(.horizontal, 14).padding(.vertical, 4)
+                    .background(Capsule().fill(color).overlay(Capsule().stroke(Color.white, lineWidth: 3)))
+                    .offset(x: 14, y: -16)
+            }
+    }
+}
+
+/// One line in a card: a label on the left and a control on the right, with a dashed divider.
+struct ThemeRow<Control: View>: View {
+    let label: String
+    var detail: String?
+    @ViewBuilder let control: () -> Control
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(label).font(Theme.font(18, .heavy)).foregroundStyle(Theme.navy)
+                    if let detail {
+                        Text(detail).font(Theme.font(13, .semibold)).foregroundStyle(Theme.navy.opacity(0.55))
+                    }
+                }
+                Spacer(minLength: 8)
+                control()
+            }
+            .padding(.vertical, 11)
+            Line().stroke(Theme.navy.opacity(0.15), style: StrokeStyle(lineWidth: 2, dash: [5, 5])).frame(height: 2)
+        }
+    }
+
+    private struct Line: Shape {
+        func path(in r: CGRect) -> Path {
+            var p = Path()
+            p.move(to: CGPoint(x: 0, y: r.midY))
+            p.addLine(to: CGPoint(x: r.maxX, y: r.midY))
+            return p
+        }
+    }
+}
+
+struct ThemeToggle: View {
+    @Binding var isOn: Bool
+
+    var body: some View {
+        ZStack(alignment: isOn ? .trailing : .leading) {
+            Capsule().fill(isOn ? Theme.mint : Color(white: 0.8))
+                .overlay(Capsule().stroke(Color.white, lineWidth: 3))
+                .shadow(color: Theme.navy.opacity(0.3), radius: 0, x: 0, y: 3)
+            Circle().fill(Color.white).padding(4)
+        }
+        .frame(width: 62, height: 36)
+        .onTapGesture {
+            withAnimation(Theme.bounce) { isOn.toggle() }
+            SoundFX.shared.tick()
+        }
+    }
+}
+
+/// Pill choices in a row (our own segmented control).
+struct ThemeChoice<T: Hashable>: View {
+    let options: [T]
+    @Binding var selection: T
+    let label: (T) -> String
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options, id: \.self) { o in
+                let on = o == selection
+                Text(label(o))
+                    .font(Theme.font(14, .heavy))
+                    .foregroundStyle(on ? Color.white : Theme.navy)
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .background(Capsule().fill(on ? Theme.coral : Color.clear))
+                    .onTapGesture {
+                        withAnimation(Theme.bounce) { selection = o }
+                        SoundFX.shared.tick()
+                    }
+            }
+        }
+        .padding(3)
+        .background(Capsule().fill(Color(red: 0.93, green: 0.91, blue: 0.98)))
+    }
+}
+
+/// Big chunky game button.
+struct ThemeButton: View {
+    let title: String
+    var symbol: String?
+    var color: Color = Theme.coral
+    var textColor: Color = .white
+    let action: () -> Void
+
+    var body: some View {
+        Button {
+            SoundFX.shared.tick()
+            action()
+        } label: {
+            HStack(spacing: 8) {
+                if let symbol { Image(systemName: symbol) }
+                Text(title).lineLimit(1).minimumScaleFactor(0.7)
+            }
+            .font(Theme.font(20, .black))
+            .foregroundStyle(textColor)
+            .padding(.horizontal, 18).padding(.vertical, 12)
+            .frame(maxWidth: .infinity)
+            .background(Capsule().fill(color).overlay(Capsule().stroke(Color.white, lineWidth: 3))
+                .shadow(color: Theme.navy.opacity(0.35), radius: 0, x: 0, y: 5))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// A destructive button that asks "Tap again" instead of popping up an iOS alert.
+struct ConfirmButton: View {
+    let title: String
+    var symbol = "trash.fill"
+    let action: () -> Void
+    @State private var armed = false
+
+    var body: some View {
+        ThemeButton(title: armed ? "Tap again to confirm" : title, symbol: symbol,
+                    color: armed ? Color(red: 0.9, green: 0.15, blue: 0.25) : Color.white,
+                    textColor: armed ? .white : Color(red: 0.9, green: 0.15, blue: 0.25)) {
+            if armed {
+                armed = false
+                action()
+            } else {
+                armed = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3) { armed = false }
+            }
+        }
+    }
+}
+
+/// Small +/- stepper with the value in the middle.
+struct ThemeStepper: View {
+    let text: String
+    let minus: () -> Void
+    let plus: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            round("minus", minus)
+            Text(text).font(Theme.font(18, .black)).foregroundStyle(Theme.navy).frame(minWidth: 44)
+            round("plus", plus)
+        }
+    }
+
+    private func round(_ s: String, _ a: @escaping () -> Void) -> some View {
+        Image(systemName: s)
+            .font(.system(size: 15, weight: .black)).foregroundStyle(.white)
+            .frame(width: 34, height: 34)
+            .background(Circle().fill(Theme.coral))
+            .onTapGesture {
+                SoundFX.shared.tick()
+                a()
+            }
+    }
+}
+
+/// Text field in a rounded white well.
+struct ThemeField: View {
+    let placeholder: String
+    @Binding var text: String
+
+    var body: some View {
+        TextField(placeholder, text: $text)
+            .font(Theme.font(22, .heavy))
+            .foregroundStyle(Theme.navy)
+            .textInputAutocapitalization(.words)
+            .padding(.horizontal, 18).padding(.vertical, 12)
+            .background(Capsule().fill(Color.white).shadow(color: Theme.navy.opacity(0.3), radius: 0, x: 0, y: 4))
+    }
+}
+
+struct ThemeNote: View {
+    let text: String
+    var body: some View {
+        Text(text)
+            .font(Theme.font(14, .semibold))
+            .foregroundStyle(Theme.navy.opacity(0.65))
+            .padding(.vertical, 10)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+// MARK: - Home (controls)
+
+struct HomePanel: View {
+    @ObservedObject var engine: GameEngine
+    let push: (PanelPage) -> Void
+    let close: () -> Void
+
+    var body: some View {
+        ThemeCard(title: "Game", color: Theme.coral) {
+            ThemeNote(text: statusText)
+            VStack(spacing: 12) { gameButtons }.padding(.bottom, 12)
+        }
+        if engine.phase == .setup && !engine.players.isEmpty && !ProfileStore.shared.profiles.isEmpty {
+            WhosWhoCard(engine: engine)
+        }
+        ThemeCard(title: "More", color: Theme.mint) {
+            ThemeRow(label: "Players & priority", detail: "\(ProfileStore.shared.profiles.count) saved") { chevron }
+                .contentShape(Rectangle()).onTapGesture { push(.players) }
+            ThemeRow(label: "Snapshots", detail: "\(engine.snapshots.count) this match") { chevron }
+                .contentShape(Rectangle()).onTapGesture { push(.gallery) }
+            ThemeRow(label: "Settings") { chevron }
+                .contentShape(Rectangle()).onTapGesture { push(.settings) }
+        }
+    }
+
+    private var chevron: some View {
+        Image(systemName: "arrowtriangle.forward.fill").foregroundStyle(Theme.navy)
+    }
+
+    @ViewBuilder private var gameButtons: some View {
+        switch engine.phase {
+        case .title:
+            ThemeButton(title: "Start", symbol: "play.fill", color: Color(red: 0.1, green: 0.75, blue: 0.4)) {
+                engine.startFromTitle()
+                close()
+            }
+        case .setup:
+            GamePickerGrid(engine: engine, picked: close)
+            ThemeButton(title: "Back to title", symbol: "house.fill", color: Theme.navy.opacity(0.7)) { engine.goToTitle() }
+        case .results:
+            ThemeButton(title: "Play again", symbol: "arrow.clockwise") { engine.startMatch(); close() }
+            if engine.mode.kind == .boxDodge && !engine.isParty, let next = engine.nextStage {
+                ThemeButton(title: "Next stage: \(next.title)", symbol: "star.fill", color: Theme.sun, textColor: Theme.navy) {
+                    engine.pick(stage: next)
+                    close()
+                }
+            }
+            ThemeButton(title: "Pick another game", symbol: "square.grid.2x2.fill", color: Theme.mint, textColor: Theme.navy) { engine.openMenu() }
+            ThemeButton(title: "Back to title", symbol: "house.fill", color: Theme.navy.opacity(0.7)) { engine.goToTitle() }
+        case .needsCamera:
+            ThemeButton(title: "Open iPhone Settings", symbol: "camera.fill") {
+                if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+            }
+        default:
+            ThemeButton(title: engine.isPaused ? "Resume" : "Pause", symbol: engine.isPaused ? "play.fill" : "pause.fill") { engine.togglePause() }
+            ThemeButton(title: "Skip ahead", symbol: "forward.fill", color: Theme.sun, textColor: Theme.navy) { engine.skip() }
+            ConfirmButton(title: "End match", symbol: "flag.checkered") { engine.endMatch() }
+            ThemeButton(title: "Pick another game", symbol: "square.grid.2x2.fill", color: Theme.mint, textColor: Theme.navy) { engine.openMenu() }
+        }
     }
 
     private var statusText: String {
         switch engine.phase {
         case .needsCamera: return "Camera access is off."
-        case .setup: return "\(engine.players.count) player(s) in frame. Each raises both hands to lock in."
+        case .title: return "Tap Start to turn on the camera."
+        case .setup: return "\(engine.players.count) player(s) in frame. The crown player picks a game with their hand, or tap one here."
         case .results: return "Match over."
-        case .menu: return "Pick a game: point with a raised hand and hold, or tap below."
         default: return "Round \(engine.round + 1) of \(engine.totalRounds)"
         }
     }
 }
 
-struct GalleryView: View {
+/// Every game as a tappable tile, for picking from the phone.
+struct GamePickerGrid: View {
     @ObservedObject var engine: GameEngine
-    @State private var selecting = false
-    @State private var selected = Set<UUID>()
-    @State private var confirmDelete = false
+    let picked: () -> Void
+
+    private var tiles: [MenuTile] { MenuPages.all }
 
     var body: some View {
-        ScrollView {
-            if engine.snapshots.isEmpty {
-                Text("No snapshots yet.").foregroundStyle(.secondary).padding(.top, 40)
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 10)], spacing: 10) {
+            ForEach(tiles, id: \.self) { t in
+                tile(t)
             }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 12)], spacing: 12) {
-                ForEach(engine.snapshots.reversed()) { s in
-                    if selecting {
-                        Button {
-                            if selected.contains(s.id) { selected.remove(s.id) } else { selected.insert(s.id) }
-                        } label: {
-                            card(s)
-                                .overlay(alignment: .topTrailing) {
-                                    Image(systemName: selected.contains(s.id) ? "checkmark.circle.fill" : "circle")
-                                        .font(.title)
-                                        .foregroundStyle(selected.contains(s.id) ? Color.accentColor : Color.white)
-                                        .shadow(radius: 3)
-                                        .padding(8)
-                                }
-                                .opacity(selected.isEmpty || selected.contains(s.id) ? 1 : 0.6)
-                        }
-                        .buttonStyle(.plain)
-                    } else {
-                        NavigationLink {
-                            SnapshotDetail(engine: engine, snapshot: s)
-                        } label: {
-                            card(s)
-                        }
-                    }
-                }
-            }
-            .padding()
-        }
-        .navigationTitle(selecting ? "\(selected.count) selected" : "Snapshots")
-        .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                if selecting {
-                    Button(selected.count == engine.snapshots.count ? "Select None" : "Select All") {
-                        if selected.count == engine.snapshots.count { selected = [] } else { selected = Set(engine.snapshots.map(\.id)) }
-                    }
-                    Button(role: .destructive) {
-                        confirmDelete = true
-                    } label: {
-                        Label("Delete", systemImage: "trash")
-                    }
-                    .disabled(selected.isEmpty)
-                    Button("Done") {
-                        selecting = false
-                        selected = []
-                    }
-                } else {
-                    Button("Select") { selecting = true }
-                        .disabled(engine.snapshots.isEmpty)
-                }
-            }
-        }
-        .confirmationDialog("Delete \(selected.count) snapshot\(selected.count == 1 ? "" : "s")?", isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button("Delete", role: .destructive) {
-                engine.deleteSnapshots(selected)
-                selected = []
-                selecting = false
-            }
-            Button("Cancel", role: .cancel) {}
         }
     }
 
-    private func card(_ s: Snapshot) -> some View {
-        SnapshotCard(snapshot: s, players: engine.players, settings: engine.settings)
-            .clipShape(RoundedRectangle(cornerRadius: 10))
-    }
-}
-
-struct SnapshotDetail: View {
-    @ObservedObject var engine: GameEngine
-    let snapshot: Snapshot
-    @State private var confirmSave = false
-    @State private var status: String?
-    @State private var rendered: UIImage?
-    @State private var confirmDelete = false
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        ScrollView {
-            VStack(spacing: 14) {
-                SnapshotCard(snapshot: snapshot, players: engine.players, settings: engine.settings)
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
-                HStack {
-                    Button {
-                        confirmSave = true
-                    } label: {
-                        Label("Save to Photos", systemImage: "square.and.arrow.down")
-                    }
-                    .buttonStyle(.borderedProminent)
-                    if let img = rendered {
-                        let image = Image(uiImage: img)
-                        ShareLink(item: image, preview: SharePreview("Jom Snap!", image: image)) {
-                            Label("Share", systemImage: "square.and.arrow.up")
-                        }
-                        .buttonStyle(.bordered)
-                    }
-                    Button(role: .destructive) {
-                        confirmDelete = true
-                    } label: {
-                        Label("Delete", systemImage: "trash")
-                    }
-                    .buttonStyle(.bordered)
-                }
-                if let status { Text(status).font(.footnote).foregroundStyle(.secondary) }
-            }
-            .padding()
+    private func tile(_ t: MenuTile) -> some View {
+        let title: String, symbol: String, colors: [Color]
+        switch t {
+        case let .mode(k):
+            title = k.title
+            symbol = k.symbol
+            colors = k.colors
+        case .party:
+            title = "Party Mode"
+            symbol = "party.popper.fill"
+            colors = [Theme.sun, Theme.coral]
         }
-        .navigationTitle(snapshot.title)
-        .onAppear { rendered = engine.renderImage(snapshot) }
-        .confirmationDialog("Save this snapshot to Photos?", isPresented: $confirmSave, titleVisibility: .visible) {
-            Button("Save") {
-                engine.save(snapshot) { ok in status = ok ? "Saved to Photos." : "Couldn't save. Check Photos access in Settings." }
-            }
-            Button("Cancel", role: .cancel) {}
+        return VStack(spacing: 6) {
+            Image(systemName: symbol).font(.system(size: 26, weight: .bold))
+            Text(title).font(Theme.font(15, .black)).lineLimit(1).minimumScaleFactor(0.6)
         }
-        .confirmationDialog("Delete this snapshot?", isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button("Delete", role: .destructive) {
-                engine.deleteSnapshots([snapshot.id])
-                dismiss()
+        .foregroundStyle(.white)
+        .padding(.vertical, 14).padding(.horizontal, 6)
+        .frame(maxWidth: .infinity)
+        .background(RoundedRectangle(cornerRadius: 20).fill(LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom))
+            .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.white, lineWidth: 3)))
+        .onTapGesture {
+            SoundFX.shared.good()
+            if case .mode(.boxDodge) = t {
+                engine.pick(stage: engine.stage)
+            } else {
+                engine.choose(t)
             }
-            Button("Cancel", role: .cancel) {}
+            picked()
         }
     }
 }
 
-// MARK: - Profiles
-
-/// Saved players: create one with a properly taken profile picture, rename, delete, or save a guest.
-struct ProfilesView: View {
+/// Fix who's who by hand: tap a player to cycle through the saved profiles (and Guest).
+struct WhosWhoCard: View {
     @ObservedObject var engine: GameEngine
     @ObservedObject private var store = ProfileStore.shared
-    @State private var newName = ""
-    @State private var savingGuest: Player?
-    @State private var confirmDeleteAll = false
+
+    var body: some View {
+        ThemeCard(title: "Who's who", color: Theme.sun) {
+            ThemeNote(text: "Faces keep being matched to saved players on the staging screen. If one is wrong, tap it to pick the right player.")
+            ForEach(engine.players) { p in
+                ThemeRow(label: p.profileName ?? "Guest", detail: "Player \(p.id + 1)" + (engine.manualProfiles.contains(p.id) ? " · set by hand" : "")) {
+                    HStack(spacing: 6) {
+                        if engine.mainPlayer?.id == p.id { Image(systemName: "crown.fill").foregroundStyle(Theme.sun) }
+                        AvatarView(player: p, size: 44)
+                    }
+                }
+                .contentShape(Rectangle())
+                .onTapGesture { cycle(p) }
+            }
+        }
+    }
+
+    private func cycle(_ p: Player) {
+        let ids: [UUID?] = [nil] + store.profiles.map { Optional($0.id) }
+        let i = ids.firstIndex(of: p.profileID) ?? 0
+        engine.setProfile(ids[(i + 1) % ids.count], for: p.id)
+        SoundFX.shared.tick()
+    }
+}
+
+// MARK: - Settings
+
+struct SettingsPanel: View {
+    @ObservedObject var engine: GameEngine
+    let push: (PanelPage) -> Void
+    let close: () -> Void
+
+    var body: some View {
+        ThemeCard(title: "Game", color: Theme.coral) {
+            ThemeRow(label: "Rounds per game") {
+                ThemeStepper(text: "\(engine.settings.roundsPerMatch)",
+                             minus: { engine.settings.roundsPerMatch = max(3, engine.settings.roundsPerMatch - 1) },
+                             plus: { engine.settings.roundsPerMatch = min(10, engine.settings.roundsPerMatch + 1) })
+            }
+            ThemeRow(label: "Announcer voice") { ThemeToggle(isOn: $engine.settings.announcer) }
+            ThemeRow(label: "Upper body only", detail: "For small rooms") { ThemeToggle(isOn: $engine.settings.upperBodyOnly) }
+        }
+        ThemeCard(title: "Camera", color: Color(red: 0.25, green: 0.65, blue: 1)) {
+            ThemeRow(label: "Camera") {
+                ThemeChoice(options: CameraChoice.allCases, selection: $engine.settings.camera) { c in
+                    switch c {
+                    case .back: return "Wide"
+                    case .ultraWide: return "Ultra wide"
+                    case .front: return "Front"
+                    }
+                }
+            }
+            ThemeRow(label: "Mirror view") { ThemeToggle(isOn: $engine.settings.mirrorView) }
+            ThemeRow(label: "Rotation") {
+                ThemeChoice(options: [-1, 0, 90, 180, 270], selection: $engine.settings.cameraRotation) { $0 < 0 ? "Auto" : "\($0)°" }
+            }
+        }
+        if engine.settings.tabletop {
+            ThemeCard(title: "Tabletop", color: Color(red: 0.6, green: 0.36, blue: 1)) {
+                ThemeRow(label: "Screen") {
+                    ThemeChoice(options: TabletopOrientation.allCases, selection: $engine.settings.tabletopOrientation) { o in
+                        switch o {
+                        case .auto: return "Auto"
+                        case .portrait: return "Portrait"
+                        case .landscape: return "Landscape"
+                        }
+                    }
+                }
+                ThemeNote(text: "No TV connected: the game plays on this screen. Turn on AirPlay Screen Mirroring to switch to TV mode.")
+            }
+        } else {
+            ThemeCard(title: "TV", color: Color(red: 0.6, green: 0.36, blue: 1)) {
+                ThemeRow(label: "TV delay", detail: "Shifts warnings to match the TV") {
+                    ThemeStepper(text: String(format: "%.1f s", engine.settings.tvDelay),
+                                 minus: { engine.settings.tvDelay = max(0, (engine.settings.tvDelay - 0.1) * 10).rounded() / 10 },
+                                 plus: { engine.settings.tvDelay = min(1.5, (engine.settings.tvDelay + 0.1) * 10).rounded() / 10 })
+                }
+            }
+        }
+        ThemeCard(title: "Players", color: Theme.mint) {
+            ThemeRow(label: "Players & priority", detail: "\(ProfileStore.shared.profiles.count) saved") {
+                Image(systemName: "arrowtriangle.forward.fill").foregroundStyle(Theme.navy)
+            }
+            .contentShape(Rectangle()).onTapGesture { push(.players) }
+            if engine.phase != .title {
+                ThemeRow(label: "Back to title screen") {
+                    Image(systemName: "house.fill").foregroundStyle(Theme.navy)
+                }
+                .contentShape(Rectangle()).onTapGesture { engine.goToTitle(); close() }
+            }
+        }
+        ThemeCard(title: "How to play", color: Theme.sun) {
+            ThemeNote(text: "The crown player (highest on the players list who is in frame) runs the game. On the staging screen, hold your right hand on a game or an arrow for 5 seconds to pick it. Between rounds, cross your forearms in an X for 2 seconds to pause, or hold a T-pose to skip. Anyone raises both hands to carry on.")
+            ThemeNote(text: "Privacy: all camera processing stays on this iPhone. Saved players (name, picture and face signatures) stay on this iPhone and can be deleted any time. Snapshots are saved only when you tap Save.")
+        }
+    }
+}
+
+// MARK: - Players (priority order, drag to reorder)
+
+struct PlayersPanel: View {
+    @ObservedObject var engine: GameEngine
+    @ObservedObject private var store = ProfileStore.shared
+    let push: (PanelPage) -> Void
 
     private var guests: [Player] { engine.players.filter { $0.profileID == nil && $0.avatar != nil } }
 
     var body: some View {
-        List {
-            Section {
-                NavigationLink {
-                    ProfileCaptureView(engine: engine)
-                } label: {
-                    Label("New profile", systemImage: "person.crop.circle.badge.plus")
-                }
-            } footer: {
-                Text("Stand in front of the game camera and take a profile picture. In a game, Jom Snap! recognizes your face and shows your name and picture.")
-            }
-
-            if !store.profiles.isEmpty {
-                Section {
-                    ForEach(Array(store.profiles.enumerated()), id: \.element.id) { index, p in
-                        NavigationLink {
-                            ProfileEditView(engine: engine, profileID: p.id)
-                        } label: {
-                            HStack(spacing: 12) {
-                                PriorityBadge(rank: index + 1)
-                                profileImage(p).frame(width: 48, height: 48).clipShape(Circle())
-                                    .overlay(Circle().stroke(p.color, lineWidth: 3))
-                                VStack(alignment: .leading) {
-                                    Text(p.name).font(.headline)
-                                    if engine.players.contains(where: { $0.profileID == p.id }) {
-                                        Text("Playing now").font(.caption).foregroundStyle(.secondary)
-                                    }
-                                }
-                            }
-                        }
+        ThemeNote(text: "Order = priority. The highest player in frame is the main player (crown) and runs the game. Anyone lower, kids included, takes over when nobody higher is playing. Guests come last. Press and drag a card to move it. Tap a card to edit it.")
+            .padding(.horizontal, 14)
+            .background(RoundedRectangle(cornerRadius: 20).fill(Color.white.opacity(0.9)))
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 16)], spacing: 22) {
+            ForEach(Array(store.profiles.enumerated()), id: \.element.id) { i, p in
+                PlayerCard(profile: p, rank: i + 1, playing: engine.players.contains { $0.profileID == p.id })
+                    .onTapGesture { push(.editPlayer(p.id)) }
+                    .draggable(p.id.uuidString) {
+                        PlayerCard(profile: p, rank: i + 1, playing: false).frame(width: 150)
                     }
-                    .onMove { from, to in store.move(fromOffsets: from, toOffset: to) }
-                    .onDelete { idx in
-                        store.delete(Set(idx.map { store.profiles[$0].id }))
-                        engine.refreshProfileNames()
+                    .dropDestination(for: String.self) { items, _ in
+                        guard let s = items.first, let id = UUID(uuidString: s) else { return false }
+                        withAnimation(Theme.bounce) { store.move(id, to: i) }
+                        SoundFX.shared.good()
+                        return true
                     }
-                } header: {
-                    Text("Priority order")
-                } footer: {
-                    Text("Drag to reorder (press and hold a profile, or tap Edit). The highest profile in frame is the main player, who wears the crown and runs menus, pause and skip. Anyone lower, kids included, takes over when nobody higher is playing. Guests come last.")
-                }
             }
-
-            if !guests.isEmpty {
-                Section("Guests playing now") {
-                    ForEach(guests) { g in
-                        Button {
-                            newName = ""
-                            savingGuest = g
-                        } label: {
-                            HStack(spacing: 12) {
-                                AvatarView(player: g, size: 48)
-                                Text("Save \(g.name) as a profile")
-                            }
-                        }
-                    }
+            Button { push(.newPlayer) } label: {
+                VStack(spacing: 6) {
+                    Image(systemName: "plus").font(.system(size: 44, weight: .black))
+                    Text("New player").font(Theme.font(20, .black))
                 }
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity, minHeight: 190)
+                .background(RoundedRectangle(cornerRadius: 26).stroke(Color.white, style: StrokeStyle(lineWidth: 4, dash: [12, 8])))
             }
-
-            if !store.profiles.isEmpty {
-                Section {
-                    Button("Delete all profiles and face data", role: .destructive) { confirmDeleteAll = true }
+            .buttonStyle(.plain)
+        }
+        if !guests.isEmpty {
+            ThemeCard(title: "Guests playing now", color: Theme.sun) {
+                ForEach(guests) { g in
+                    GuestRow(engine: engine, guest: g)
                 }
             }
         }
-        .navigationTitle("Profiles")
-        .toolbar { if store.profiles.count > 1 { EditButton() } }
-        .alert("Name this player", isPresented: Binding(get: { savingGuest != nil }, set: { if !$0 { savingGuest = nil } })) {
-            TextField("Name", text: $newName)
-            Button("Save") {
-                if let g = savingGuest { engine.saveGuest(g.id, name: newName) }
-                savingGuest = nil
-            }
-            Button("Cancel", role: .cancel) { savingGuest = nil }
-        }
-        .confirmationDialog("Delete every profile, picture and face print on this iPhone?", isPresented: $confirmDeleteAll, titleVisibility: .visible) {
-            Button("Delete all", role: .destructive) {
+        if !store.profiles.isEmpty {
+            ConfirmButton(title: "Delete all players and face data") {
                 store.deleteAll()
                 engine.refreshProfileNames()
             }
-            Button("Cancel", role: .cancel) {}
-        }
-    }
-
-    @ViewBuilder private func profileImage(_ p: Profile) -> some View {
-        if let img = p.image {
-            Image(decorative: img, scale: 1).resizable().scaledToFill()
-        } else {
-            Circle().fill(p.color)
         }
     }
 }
 
-/// Takes a profile picture with the game camera: live preview with a face guide, a 3-2-1 countdown,
-/// then a check that a clear face was found.
-struct ProfileCaptureView: View {
+struct PlayerCard: View {
+    let profile: Profile
+    let rank: Int
+    let playing: Bool
+
+    var body: some View {
+        VStack(spacing: 6) {
+            ProfileBubble(profile: profile, size: 92)
+                .padding(.top, 14)
+            Text(profile.name).font(Theme.font(20, .black)).foregroundStyle(Theme.navy).lineLimit(1)
+            Text(playing ? "Playing now" : "Drag to reorder")
+                .font(Theme.font(12, .bold)).foregroundStyle(Theme.navy.opacity(0.5))
+                .padding(.bottom, 12)
+        }
+        .frame(maxWidth: .infinity)
+        .background(RoundedRectangle(cornerRadius: 26).fill(Color.white).shadow(color: profile.color, radius: 0, x: 0, y: 7))
+        .overlay(alignment: .topLeading) {
+            ZStack {
+                Circle().fill(rank == 1 ? Theme.sun : Color(red: 0.93, green: 0.91, blue: 0.98))
+                if rank == 1 {
+                    Image(systemName: "crown.fill").font(.system(size: 15, weight: .black)).foregroundStyle(Theme.navy)
+                } else {
+                    Text("\(rank)").font(Theme.font(16, .black)).foregroundStyle(Theme.navy)
+                }
+            }
+            .frame(width: 34, height: 34)
+            .padding(8)
+        }
+    }
+}
+
+/// Save a guest from this session as a player, with their game portrait.
+struct GuestRow: View {
     @ObservedObject var engine: GameEngine
-    @Environment(\.dismiss) private var dismiss
+    let guest: Player
+    @State private var name = ""
+    @State private var open = false
+
+    var body: some View {
+        VStack(spacing: 10) {
+            ThemeRow(label: "Save \(guest.name) as a player") { AvatarView(player: guest, size: 44) }
+                .contentShape(Rectangle())
+                .onTapGesture { open.toggle() }
+            if open {
+                ThemeField(placeholder: "Name", text: $name)
+                ThemeButton(title: "Save", symbol: "checkmark", color: Theme.mint, textColor: Theme.navy) {
+                    engine.saveGuest(guest.id, name: name)
+                    open = false
+                }
+                .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+                .padding(.bottom, 10)
+            }
+        }
+    }
+}
+
+struct EditPlayerPanel: View {
+    @ObservedObject var engine: GameEngine
+    let profileID: UUID
+    let push: (PanelPage) -> Void
+    let done: () -> Void
+    @ObservedObject private var store = ProfileStore.shared
+    @State private var name = ""
+
+    var body: some View {
+        if let p = store.profile(profileID) {
+            ProfileBubble(profile: p, size: 150)
+                .padding(.top, 10)
+            ThemeField(placeholder: "Name", text: $name)
+                .onSubmit { save() }
+            ThemeButton(title: "Take a new photo", symbol: "camera.fill", color: Color(red: 0.25, green: 0.65, blue: 1)) { push(.retake(p.id)) }
+            ThemeButton(title: "Save", symbol: "checkmark", color: Theme.mint, textColor: Theme.navy) { save(); done() }
+            ConfirmButton(title: "Delete \(p.name)") {
+                store.delete([p.id])
+                engine.refreshProfileNames()
+                done()
+            }
+            .onAppear { name = p.name }
+        }
+    }
+
+    private func save() {
+        store.rename(profileID, to: name)
+        engine.refreshProfileNames()
+    }
+}
+
+/// Takes a profile picture with the game camera: live preview with a face guide, a 3-2-1 countdown,
+/// then a check that a clear face was found. Also used to retake an existing player's photo.
+struct CapturePanel: View {
+    @ObservedObject var engine: GameEngine
+    let retakeID: UUID?
+    let done: () -> Void
     @State private var name = ""
     @State private var countdown: Int?
     @State private var shot: VisionJobs.ProfileShot?
@@ -487,163 +764,170 @@ struct ProfileCaptureView: View {
     @State private var busy = false
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 18) {
-                ZStack {
-                    if let shot {
-                        Image(decorative: shot.photo, scale: 1).resizable().scaledToFill()
-                    } else if let frame = engine.liveFrame {
-                        Image(decorative: frame, scale: 1).resizable().scaledToFill()
-                    } else {
-                        Color.black
-                    }
-                    if shot == nil {
-                        Circle().stroke(Color.white, style: StrokeStyle(lineWidth: 4, dash: [12, 8]))
-                            .padding(40)
-                        if let c = countdown {
-                            Text("\(c)").font(.system(size: 120, weight: .black, design: .rounded))
-                                .foregroundStyle(.white).shadow(radius: 8)
-                        }
-                    }
-                }
-                .frame(width: 280, height: 280)
-                .clipShape(Circle())
-                .overlay(Circle().stroke(Theme.coral, lineWidth: 6))
-
-                Text(shot == nil
-                     ? "Stand in front of the game camera, about 1 m away, facing it. Look at the camera and smile!"
-                     : "Looking good! Save it, or take another.")
-                    .multilineTextAlignment(.center)
-                    .foregroundStyle(.secondary)
-                if let message { Text(message).foregroundStyle(.red).multilineTextAlignment(.center) }
-
-                TextField("Name", text: $name)
-                    .textFieldStyle(.roundedBorder)
-                    .textInputAutocapitalization(.words)
-                    .frame(maxWidth: 320)
-
-                if shot == nil {
-                    Button {
-                        startCountdown()
-                    } label: {
-                        Label("Take profile picture", systemImage: "camera.fill").frame(maxWidth: 280)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(busy || countdown != nil)
-                } else {
-                    HStack {
-                        Button("Retake") {
-                            shot = nil
-                            message = nil
-                        }
-                        .buttonStyle(.bordered)
-                        Button("Save profile") {
-                            guard let shot else { return }
-                            ProfileStore.shared.add(name: name, photo: shot.photo,
-                                                    signatures: [shot.signature] + (extraSignature.map { [$0] } ?? []))
-                            dismiss()
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
-                    }
+        ZStack {
+            preview
+            if shot == nil {
+                Circle().stroke(Color.white, style: StrokeStyle(lineWidth: 4, dash: [12, 8])).padding(40)
+                if let c = countdown {
+                    Text("\(c)").font(Theme.font(120, .black)).foregroundStyle(.white).outlined(Theme.navy, width: 4)
                 }
             }
-            .padding()
         }
-        .navigationTitle("New profile")
+        .frame(width: 280, height: 280)
+        .clipShape(Circle())
+        .overlay(Circle().stroke(Color.white, lineWidth: 8))
+        .shadow(color: Theme.navy.opacity(0.4), radius: 0, x: 0, y: 8)
+
+        Text(guide)
+            .font(Theme.font(17, .heavy)).foregroundStyle(.white)
+            .outlined(Theme.navy.opacity(0.5), width: 1)
+            .multilineTextAlignment(.center)
+        if let message {
+            Text(message).font(Theme.font(16, .heavy)).foregroundStyle(Theme.navy)
+                .padding(12).background(Capsule().fill(Theme.sun))
+        }
+        if engine.liveFrame == nil {
+            Text("The camera is off. Tap Start on the title screen first, then come back here.")
+                .font(Theme.font(15, .heavy)).foregroundStyle(Theme.navy)
+                .padding(12).background(RoundedRectangle(cornerRadius: 16).fill(Color.white))
+        }
+        if retakeID == nil {
+            ThemeField(placeholder: "Name", text: $name)
+        }
+        if shot == nil {
+            ThemeButton(title: "Take picture", symbol: "camera.fill") { startCountdown() }
+                .disabled(busy || countdown != nil || engine.liveFrame == nil)
+        } else {
+            HStack(spacing: 12) {
+                ThemeButton(title: "Retake", symbol: "arrow.clockwise", color: .white, textColor: Theme.navy) {
+                    shot = nil
+                    message = nil
+                }
+                ThemeButton(title: "Save", symbol: "checkmark", color: Theme.mint, textColor: Theme.navy) { save() }
+                    .disabled(retakeID == nil && name.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        }
+    }
+
+    @ViewBuilder private var preview: some View {
+        if let shot {
+            Image(decorative: shot.photo, scale: 1).resizable().scaledToFill()
+        } else if let frame = engine.liveFrame {
+            Image(decorative: frame, scale: 1).resizable().scaledToFill()
+        } else {
+            Theme.navy
+        }
+    }
+
+    private var guide: String {
+        shot == nil
+            ? "Stand in front of the game camera, about 1 m away, facing it. Look at the camera and smile!"
+            : "Looking good! Save it, or take another."
+    }
+
+    private func save() {
+        guard let shot else { return }
+        if let id = retakeID {
+            ProfileStore.shared.updatePhoto(id, photo: shot.photo, signature: shot.signature)
+        } else {
+            ProfileStore.shared.add(name: name, photo: shot.photo,
+                                    signatures: [shot.signature] + (extraSignature.map { [$0] } ?? []))
+        }
+        engine.refreshProfileNames()
+        done()
     }
 
     private func startCountdown() {
         message = nil
         countdown = 3
-        func step(_ n: Int) {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-                if n > 1 {
-                    countdown = n - 1
-                    SoundFX.shared.tick()
-                    step(n - 1)
-                } else {
-                    countdown = nil
-                    busy = true
-                    SoundFX.shared.shutter()
-                    engine.captureProfileShot { result, extra in
-                        busy = false
-                        if let result, result.quality >= 0.2 {
-                            shot = result
-                            extraSignature = extra
-                        } else {
-                            message = result == nil ? "No face found. Move a little closer and face the camera." : "That one was blurry. Hold still and try again."
-                        }
-                    }
-                }
-            }
-        }
         SoundFX.shared.tick()
         step(3)
     }
-}
 
-/// "#1", "#2"... next to each profile; #1 gets a crown.
-struct PriorityBadge: View {
-    let rank: Int
-
-    var body: some View {
-        ZStack {
-            Circle().fill(rank == 1 ? Theme.sun : Color.secondary.opacity(0.2))
-            if rank == 1 {
-                Image(systemName: "crown.fill").font(.system(size: 13, weight: .black)).foregroundStyle(Theme.navy)
-            } else {
-                Text("\(rank)").font(.system(size: 14, weight: .black, design: .rounded))
+    private func step(_ n: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+            if n > 1 {
+                countdown = n - 1
+                SoundFX.shared.tick()
+                step(n - 1)
+                return
+            }
+            countdown = nil
+            busy = true
+            SoundFX.shared.shutter()
+            engine.captureProfileShot { result, extra in
+                busy = false
+                if let result, result.quality >= 0.2 {
+                    shot = result
+                    extraSignature = extra
+                } else {
+                    message = result == nil ? "No face found. Move a little closer and face the camera." : "That one was blurry. Hold still and try again."
+                }
             }
         }
-        .frame(width: 28, height: 28)
     }
 }
 
-/// Edit a saved profile's name.
-struct ProfileEditView: View {
+// MARK: - Snapshots
+
+struct GalleryPanel: View {
     @ObservedObject var engine: GameEngine
-    let profileID: UUID
-    @ObservedObject private var store = ProfileStore.shared
-    @State private var name = ""
+    let push: (PanelPage) -> Void
 
     var body: some View {
-        Form {
-            if let p = store.profile(profileID) {
-                Section {
-                    HStack {
-                        Spacer()
-                        Group {
-                            if let img = p.image {
-                                Image(decorative: img, scale: 1).resizable().scaledToFill()
-                            } else {
-                                Circle().fill(p.color)
-                            }
-                        }
-                        .frame(width: 120, height: 120).clipShape(Circle())
-                        .overlay(Circle().stroke(p.color, lineWidth: 5))
-                        Spacer()
-                    }
-                    .listRowBackground(Color.clear)
-                }
-                Section("Name") {
-                    TextField("Name", text: $name)
-                        .textInputAutocapitalization(.words)
-                        .onSubmit { save() }
-                }
+        if engine.snapshots.isEmpty {
+            ThemeNote(text: "No snapshots yet. Play a game and they show up here.")
+                .padding(.horizontal, 14)
+                .background(RoundedRectangle(cornerRadius: 20).fill(Color.white.opacity(0.9)))
+        }
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 14)], spacing: 14) {
+            ForEach(engine.snapshots.reversed()) { s in
+                SnapshotCard(snapshot: s, players: engine.players, settings: engine.settings)
+                    .clipShape(RoundedRectangle(cornerRadius: 18))
+                    .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.white, lineWidth: 4))
+                    .onTapGesture { push(.snapshot(s.id)) }
             }
         }
-        .navigationTitle("Edit profile")
-        .onAppear {
-            if let p = store.profile(profileID) {
-                name = p.name
-            }
+        if !engine.snapshots.isEmpty {
+            ConfirmButton(title: "Delete all snapshots") { engine.deleteSnapshots(Set(engine.snapshots.map(\.id))) }
         }
-        .onDisappear { save() }
     }
+}
 
-    private func save() {
-        store.rename(profileID, to: name)
-        engine.refreshProfileNames()
+struct SnapshotPanel: View {
+    @ObservedObject var engine: GameEngine
+    let snapshotID: UUID
+    let done: () -> Void
+    @State private var status: String?
+    @State private var rendered: UIImage?
+
+    var body: some View {
+        if let snapshot = engine.snapshots.first(where: { $0.id == snapshotID }) {
+            SnapshotCard(snapshot: snapshot, players: engine.players, settings: engine.settings)
+                .clipShape(RoundedRectangle(cornerRadius: 18))
+                .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.white, lineWidth: 4))
+                .onAppear { rendered = engine.renderImage(snapshot) }
+            Text(snapshot.title).font(Theme.font(20, .black)).foregroundStyle(.white).outlined(Theme.navy, width: 1.5)
+            ThemeButton(title: "Save to Photos", symbol: "square.and.arrow.down.fill", color: Theme.mint, textColor: Theme.navy) {
+                engine.save(snapshot) { ok in status = ok ? "Saved to Photos." : "Couldn't save. Check Photos access in iPhone Settings." }
+            }
+            if let img = rendered {
+                let image = Image(uiImage: img)
+                ShareLink(item: image, preview: SharePreview("Jom Snap!", image: image)) {
+                    Label("Share", systemImage: "square.and.arrow.up.fill")
+                        .font(Theme.font(20, .black)).foregroundStyle(.white)
+                        .padding(.vertical, 12).frame(maxWidth: .infinity)
+                        .background(Capsule().fill(Color(red: 0.25, green: 0.65, blue: 1)).overlay(Capsule().stroke(Color.white, lineWidth: 3)))
+                }
+            }
+            ConfirmButton(title: "Delete") {
+                engine.deleteSnapshots([snapshot.id])
+                done()
+            }
+            if let status {
+                Text(status).font(Theme.font(15, .heavy)).foregroundStyle(Theme.navy)
+                    .padding(10).background(Capsule().fill(Theme.sun))
+            }
+        }
     }
 }

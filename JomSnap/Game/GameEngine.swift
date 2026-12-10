@@ -3,8 +3,10 @@ import AVFoundation
 import Photos
 import Vision
 
+/// `title`: the start screen (camera off). `setup` is the staging screen: the live camera, players matched to
+/// their profiles, and the game picker, all in one place.
 enum Phase: Equatable {
-    case needsCamera, setup, menu, modeIntro, telegraph, live, snapshot, reveal, scoreboard, results
+    case needsCamera, title, setup, modeIntro, telegraph, live, snapshot, reveal, scoreboard, results
 
     var inRound: Bool { [Phase.modeIntro, .telegraph, .live, .snapshot, .reveal, .scoreboard].contains(self) }
 }
@@ -29,7 +31,7 @@ final class GameEngine: ObservableObject {
     @Published private(set) var extraPeople = 0
 
     // Game state
-    @Published private(set) var phase: Phase = .setup
+    @Published private(set) var phase: Phase = .title
     @Published private(set) var phaseStart: Double = CACurrentMediaTime()
     @Published private(set) var clock: Double = CACurrentMediaTime()
     @Published private(set) var players: [Player] = []
@@ -44,7 +46,6 @@ final class GameEngine: ObservableObject {
     @Published private(set) var toast: String?
     @Published private(set) var round = 0
     @Published private(set) var totalRounds = 6
-    @Published private(set) var readyDeadline: Double?
     /// Players who raised both hands on the how-to-play screen.
     @Published private(set) var introReady: Set<Int> = []
     /// Like a console dock: AirPlay on = TV mode (full body), AirPlay off = tabletop mode on the phone's screen.
@@ -71,7 +72,6 @@ final class GameEngine: ObservableObject {
     private var holds: [String: (since: Double, fired: Bool)] = [:]
     private var faceBusy = false
     private var lastFaceScan: Double = 0
-    private var firstReadyAt: Double?
     private var joinSince: Double?
     private var lastTickSecond = -1
     private var judging = false
@@ -108,22 +108,47 @@ final class GameEngine: ObservableObject {
         camera.onFrame = { [weak self] image, poses, light in
             DispatchQueue.main.async { self?.ingest(image, poses, light) }
         }
+        let t = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in self?.tick() }
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+        // The camera stays off on the title screen; Start turns it on.
+        enter(.title)
+    }
+
+    /// The title screen's Start button: ultra-wide camera on, then the staging screen.
+    func startFromTitle() {
+        guard phase == .title || phase == .needsCamera else { return }
+        SoundFX.shared.good()
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .authorized:
             startCamera()
+            redoSetup()
         case .notDetermined:
             AVCaptureDevice.requestAccess(for: .video) { ok in
                 DispatchQueue.main.async {
-                    if ok { self.startCamera() } else { self.enter(.needsCamera) }
+                    if ok {
+                        self.startCamera()
+                        self.redoSetup()
+                    } else {
+                        self.enter(.needsCamera)
+                    }
                 }
             }
         default:
             enter(.needsCamera)
         }
-        let t = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in self?.tick() }
-        RunLoop.main.add(t, forMode: .common)
-        timer = t
-        if phase != .needsCamera { enter(.setup) }
+    }
+
+    /// Back to the title screen, with the camera off.
+    func goToTitle() {
+        isPaused = false
+        items = []
+        snapshot = nil
+        tracker.reset()
+        players = []
+        camera.stop()
+        cameraStarted = false
+        enter(.title)
     }
 
     private func startCamera() {
@@ -153,7 +178,6 @@ final class GameEngine: ObservableObject {
             // A slot number can be reused by a different person, so forget face data for slots that left.
             for id in Set(setupPrints.keys).subtracting(ids) { setupPrints[id] = nil }
             manualProfiles.formIntersection(ids)
-            settledProfiles.formIntersection(ids)
             for id in ids.sorted() where !list.contains(where: { $0.id == id }) {
                 list.append(Player(id: id))
             }
@@ -202,6 +226,8 @@ final class GameEngine: ObservableObject {
         switch phase {
         case .needsCamera:
             banner = "Camera access needed"
+        case .title:
+            break
         case .setup:
             updateSetup(now)
         case .modeIntro:
@@ -236,8 +262,6 @@ final class GameEngine: ObservableObject {
         case .scoreboard:
             checkJoiners(now)
             if elapsed >= phaseDuration { nextRound() }
-        case .menu:
-            updateMenu(now)
         case .results:
             if let host = mainPlayer, fired(.handsUp, host, hold: 1.5) { continueAfterResults() }
         }
@@ -281,53 +305,38 @@ final class GameEngine: ObservableObject {
 
     // MARK: - Onboarding
 
+    /// The staging screen: keeps matching faces to profiles (every 2 s once each person has a few looks),
+    /// keeps the best portraits, shows hints, and runs the hand pointer over the game tiles.
     private func updateSetup(_ now: Double) {
         banner = "Jom Snap!"
-        for i in players.indices where !players[i].isReady {
-            if fired(.handsUp, players[i], hold: 1.0) {
-                players[i].isReady = true
-                SoundFX.shared.good()
-            }
+        let learning = !ProfileStore.shared.profiles.isEmpty && players.contains {
+            !manualProfiles.contains($0.id) && (setupPrints[$0.id]?.count ?? 0) < 3
         }
-        let needsPrints = !ProfileStore.shared.profiles.isEmpty && players.contains {
-            !manualProfiles.contains($0.id) && !settledProfiles.contains($0.id) && (setupPrints[$0.id]?.count ?? 0) < 8
-        }
-        if now - lastFaceScan > 0.35 && (needsPrints || players.contains(where: { $0.avatarQuality < 1 })) { scanFaces(now) }
+        let interval = learning || players.contains(where: { $0.avatarQuality < 1 }) ? 0.35 : 2.0
+        if now - lastFaceScan > interval { scanFaces(now) }
         if !photoBusy && photoCount < 5 && !players.isEmpty && now - lastPhotoAt > 3.0
             && players.contains(where: { $0.avatarQuality < 1.3 }) {
             takePortraitPhoto(now)
         }
 
-        let readyCount = players.filter(\.isReady).count
-        if readyCount > 0 {
-            if firstReadyAt == nil { firstReadyAt = now }
-        } else {
-            firstReadyAt = nil
-        }
-        readyDeadline = firstReadyAt.map { $0 + 10 }
-
         // Hints, most important first.
+        let main = mainPlayer
         if lightLevel < 0.14 {
             hint = "It's too dark. Turn on a light, and face a window rather than standing against one."
         } else if players.isEmpty {
             hint = settings.tabletop
-                ? "Tabletop mode: sit or stand about 1 to 1.5 m from the phone so your head, shoulders and arms fit."
+                ? "Sit or stand about 1 to 1.5 m from the phone so your head, shoulders and arms fit."
                 : "Step into the frame, about 2.5 to 3 m (8 to 10 ft) from the phone."
         } else if extraPeople > 0 && players.count >= 4 {
             hint = "Too many people! Only 4 can play. Extra players, please step out."
         } else if !settings.upperBodyOnly && players.contains(where: { $0.pose != nil && !($0.pose?.hasFeet ?? false) }) {
             hint = "Step back until your whole body, feet included, fits on screen."
-        } else if !ProfileStore.shared.profiles.isEmpty && players.contains(where: { $0.profileID == nil && $0.pose != nil }) {
-            hint = "Look at the camera so we can find your profile, then raise both hands! (Or pick it on the phone.)"
+        } else if let main {
+            hint = "\(main.name): put your hand on a game and hold it there for 5 seconds."
         } else {
-            hint = "Raise both hands to lock in!"
+            hint = "Put your hand on a game and hold it there for 5 seconds."
         }
-
-        if !players.isEmpty && readyCount == players.count {
-            lockPlayers()
-        } else if let f = firstReadyAt, now - f > 10 {
-            lockPlayers()
-        }
+        updateMenu(now)
     }
 
     private func scanFaces(_ now: Double) {
@@ -406,18 +415,6 @@ final class GameEngine: ObservableObject {
         return list.min { a, b in rank(a) != rank(b) ? rank(a) > rank(b) : a.id < b.id }
     }
 
-    /// Players who may drive the menu cursor, highest priority first (the main player wins it).
-    private var controllers: [Player] {
-        let main = mainPlayer
-        var list = activePlayers
-        list.sort { a, b in rank(a) != rank(b) ? rank(a) > rank(b) : a.id < b.id }
-        if let m = main, let i = list.firstIndex(where: { $0.id == m.id }) {
-            let first = list.remove(at: i)
-            list.insert(first, at: 0)
-        }
-        return list
-    }
-
     // MARK: - Keeping the right person on the right score
     //
     // The game follows bodies, and body tracking can swap two people who cross paths. Without a check,
@@ -469,8 +466,6 @@ final class GameEngine: ObservableObject {
     private var setupPrints: [Int: [[Float]]] = [:]
     /// Players whose profile the host picked by hand on the phone; never changed automatically.
     @Published private(set) var manualProfiles: Set<Int> = []
-    /// Players whose match has held steady for long enough to stop re-checking.
-    private var settledProfiles: Set<Int> = []
     private var greeted: Set<UUID> = []
 
     /// Applies faces found during setup: keeps the sharpest guest portrait and collects prints for matching.
@@ -497,7 +492,8 @@ final class GameEngine: ObservableObject {
     private func matchProfiles() {
         let store = ProfileStore.shared
         guard !store.profiles.isEmpty else { return }
-        let fixed = manualProfiles.union(settledProfiles)
+        // Matching keeps running on the staging screen, so a wrong early guess fixes itself.
+        let fixed = manualProfiles
         let taken = Set(players.filter { fixed.contains($0.id) }.compactMap(\.profileID))
         let open = players.filter { !fixed.contains($0.id) && (setupPrints[$0.id]?.count ?? 0) >= 3 }
         guard !open.isEmpty else { return }
@@ -521,8 +517,6 @@ final class GameEngine: ObservableObject {
             guard let i = players.firstIndex(where: { $0.id == p.id }) else { continue }
             if let prof = result[p.id] {
                 if players[i].profileID != prof.id { assign(prof, to: i) }
-                // Settled once the same profile has won with plenty of votes.
-                if (setupPrints[p.id]?.count ?? 0) >= 6 { settledProfiles.insert(p.id) }
             } else if players[i].profileID != nil {
                 clearProfile(i)
             }
@@ -556,7 +550,6 @@ final class GameEngine: ObservableObject {
         if let pid = profileID, let j = players.firstIndex(where: { $0.profileID == pid }), j != i {
             clearProfile(j)
             manualProfiles.remove(players[j].id)
-            settledProfiles.remove(players[j].id)
         }
         manualProfiles.insert(playerID)
         if let pid = profileID, let prof = ProfileStore.shared.profiles.first(where: { $0.id == pid }) {
@@ -608,23 +601,34 @@ final class GameEngine: ObservableObject {
         }
     }
 
-    /// Locks in the people in frame and starts a match. Also used by the phone's Start button.
-    func lockPlayers() {
-        guard phase == .setup else { return }
+    /// Locks in the people in frame just before a game starts. False if nobody is there.
+    @discardableResult
+    func lockPlayers() -> Bool {
+        guard phase == .setup else { return !players.isEmpty }
         players.removeAll { $0.pose == nil && CACurrentMediaTime() - $0.lastSeen > 2 }
-        guard !players.isEmpty else { return }
+        guard !players.isEmpty else {
+            showToast("Step into the frame first!")
+            return false
+        }
         tracker.keepOnly(Set(players.map(\.id)))
         for i in players.indices { players[i].isReady = true }
-        firstReadyAt = nil
-        readyDeadline = nil
         SoundFX.shared.chime()
-        openMenu()
+        return true
     }
 
-    // MARK: - Game menu (point with a raised hand, hold 1.5 s to pick)
+    // MARK: - Game picker on the staging screen
+    //
+    // The main player's real hand is the pointer: wherever it is on screen is what it touches.
+    // Holding it on a tile or an arrow for 5 seconds picks it.
 
     @Published private(set) var menuCursor: CGPoint?
     @Published private(set) var menuHover: Int?
+    /// -1 or 1 while the hand is on the left or right arrow.
+    @Published private(set) var menuArrow: Int?
+    /// Width / height of the screen players are looking at (the TV, or the phone in tabletop mode).
+    /// Set by the game view; used to turn camera positions into screen positions for the hand pointer.
+    @Published var viewAspect: CGFloat = 16.0 / 9.0
+    static let pickHold = 5.0
     @Published private(set) var menuHoverProgress: Double = 0
     @Published private(set) var menuOwner: Int?
     /// Game picker, or the stage picker for Box Dodge.
@@ -638,24 +642,31 @@ final class GameEngine: ObservableObject {
     private var ownerActiveAt: Double = 0
     private var smoothCursor: CGPoint?
 
+    /// Back to the staging screen (game picker) with the players still in frame.
     func openMenu() {
         items = []
         snapshot = nil
         isPaused = false
-        menuOwner = nil
-        menuCursor = nil
-        menuHover = nil
-        menuHoverProgress = 0
-        smoothCursor = nil
+        resetPointer()
         showingStages = false
         menuPage = 0
         banner = "Pick a game!"
-        enter(.menu)
+        enter(.setup)
+    }
+
+    private func resetPointer() {
+        menuOwner = nil
+        menuCursor = nil
+        menuHover = nil
+        menuArrow = nil
+        menuHoverProgress = 0
+        smoothCursor = nil
     }
 
     func openStages() {
-        if phase != .menu { openMenu() }
+        if phase != .setup { openMenu() }
         showingStages = true
+        menuPage = 0
         menuHover = nil
         menuHoverProgress = 0
         menuHoverStart = clock
@@ -663,38 +674,55 @@ final class GameEngine: ObservableObject {
 
     func closeStages() {
         showingStages = false
+        menuPage = 0
         menuHover = nil
         menuHoverProgress = 0
     }
 
     func pick(stage: BoxStage) {
+        guard lockPlayers() else { return }
         self.stage = stage
         startMatch(.boxDodge)
     }
 
-    private var menuCount: Int { showingStages ? BoxStage.allCases.count : MenuPages.tiles(menuPage).count }
+    /// The left and right arrows: other pages of games, or back out of the stage list.
+    func turnPage(_ d: Int) {
+        SoundFX.shared.good()
+        // On the first page of stages, the left arrow goes back to the games.
+        if showingStages && d < 0 && menuPage == 0 {
+            closeStages()
+            return
+        }
+        let n = MenuPages.pageCount(menuTotal, portrait: portraitLayout)
+        menuPage = (menuPage + d + n) % n
+        menuHover = nil
+        menuHoverProgress = 0
+    }
+
+    /// Everything on the current list (games, or Dodge & Grab's stages), across all pages.
+    var menuTotal: Int { showingStages ? BoxStage.allCases.count : MenuPages.all.count }
+    /// What's on the current page, as indexes into that list.
+    var menuRange: Range<Int> { MenuPages.range(menuPage, total: menuTotal, portrait: portraitLayout) }
+    private var menuCount: Int { menuRange.count }
 
     private func pickTile(_ idx: Int) {
         SoundFX.shared.good()
+        let i = menuRange.lowerBound + idx
         if showingStages {
-            pick(stage: BoxStage.allCases[idx])
+            guard i < BoxStage.allCases.count else { return }
+            pick(stage: BoxStage.allCases[i])
             return
         }
-        let tiles = MenuPages.tiles(menuPage)
-        guard idx < tiles.count else { return }
-        choose(tiles[idx])
+        guard i < MenuPages.all.count else { return }
+        choose(MenuPages.all[i])
     }
 
     /// Picks a menu tile (by gesture or tap).
     func choose(_ tile: MenuTile) {
         switch tile {
         case .mode(.boxDodge): openStages()
-        case let .mode(kind): startMatch(kind)
-        case .party: startParty()
-        case let .page(n):
-            menuPage = n
-            menuHover = nil
-            menuHoverProgress = 0
+        case let .mode(kind): if lockPlayers() { startMatch(kind) }
+        case .party: if lockPlayers() { startParty() }
         }
     }
 
@@ -704,41 +732,49 @@ final class GameEngine: ObservableObject {
             closeStages()
             return
         }
-        // One cursor: the first player to raise a hand controls the menu.
-        if let o = menuOwner, let pose = players.first(where: { $0.id == o })?.pose, Gestures.activeWrist(pose) != nil {
-            ownerActiveAt = now
-        } else if menuOwner == nil || now - ownerActiveAt > 1.5 {
-            // The main player wins the cursor; others can use it while higher-priority players are idle.
-            let drivers = controllers
-            menuOwner = drivers.first(where: { $0.pose.flatMap(Gestures.raisedWrist) != nil })?.id
-            smoothCursor = nil
-            if menuOwner != nil { ownerActiveAt = now }
-        }
-        guard let o = menuOwner, let pose = players.first(where: { $0.id == o })?.pose,
-              let wrist = Gestures.activeWrist(pose), let target = Gestures.cursor(for: wrist, in: pose) else {
-            if now - ownerActiveAt > 0.4 {
-                menuCursor = nil
-                menuHover = nil
-                menuHoverProgress = 0
-            }
+        // Only the main player points. Their right hand, or the left one if the right can't be seen.
+        guard let host = mainPlayer, let pose = host.pose,
+              let hand = Gestures.pointingHand(pose, mirrored: settings.mirrorView) else {
+            if now - ownerActiveAt > 0.4 { resetPointer() }
             return
         }
+        ownerActiveAt = now
+        menuOwner = host.id
+        let target = screenPoint(hand)
         let prev = smoothCursor ?? target
-        let c = CGPoint(x: prev.x + (target.x - prev.x) * 0.3, y: prev.y + (target.y - prev.y) * 0.3)
+        let c = CGPoint(x: prev.x + (target.x - prev.x) * 0.35, y: prev.y + (target.y - prev.y) * 0.35)
         smoothCursor = c
         menuCursor = c
-        let idx = MenuLayout.tileIndex(at: c, count: menuCount, portrait: portraitLayout)
-        if idx != menuHover {
+
+        let portrait = portraitLayout
+        let idx = MenuLayout.tileIndex(at: c, count: menuCount, portrait: portrait)
+        var arrow: Int?
+        if idx == nil {
+            if MenuLayout.arrowRect(-1, portrait: portrait).contains(c) { arrow = -1 }
+            else if MenuLayout.arrowRect(1, portrait: portrait).contains(c) { arrow = 1 }
+        }
+        if idx != menuHover || arrow != menuArrow {
             menuHover = idx
+            menuArrow = arrow
             menuHoverStart = now
         }
-        menuHoverProgress = idx == nil ? 0 : min(1, (now - menuHoverStart) / 1.5)
-        if menuHoverProgress >= 1, let idx {
-            menuHover = nil
-            menuHoverProgress = 0
-            menuHoverStart = now
-            pickTile(idx)
-        }
+        let onSomething = idx != nil || arrow != nil
+        menuHoverProgress = onSomething ? min(1, (now - menuHoverStart) / Self.pickHold) : 0
+        guard menuHoverProgress >= 1 else { return }
+        menuHover = nil
+        menuArrow = nil
+        menuHoverProgress = 0
+        menuHoverStart = now
+        if let idx { pickTile(idx) } else if let arrow { turnPage(arrow) }
+    }
+
+    /// A camera position (0...1) as a position on the screen players are watching (0...1).
+    /// The camera picture fills the screen and its edges may be cropped, so this undoes that crop.
+    func screenPoint(_ p: CGPoint) -> CGPoint {
+        let a = max(0.2, frameAspect), v = max(0.2, viewAspect)
+        let h = max(1, v / a)           // camera picture height, in screen heights
+        let sx = h * a / v, sy = h      // camera picture size relative to the screen
+        return CGPoint(x: (p.x - 0.5) * sx + 0.5, y: (p.y - 0.5) * sy + 0.5)
     }
 
     func redoSetup() {
@@ -748,7 +784,6 @@ final class GameEngine: ObservableObject {
         players = []
         setupPrints = [:]
         manualProfiles = []
-        settledProfiles = []
         greeted = []
         snapshots = []
         snapshot = nil
@@ -1045,7 +1080,7 @@ final class GameEngine: ObservableObject {
         var s = settings
         s.tabletop = on
         if on {
-            s.camera = .back
+            s.camera = .ultraWide
             s.mirrorView = true
             s.upperBodyOnly = true
         } else {
@@ -1059,7 +1094,6 @@ final class GameEngine: ObservableObject {
 
     func skip() {
         switch phase {
-        case .menu: startMatch()
         case .modeIntro: startRound()
         case .reveal: showScoreboard()
         case .scoreboard: nextRound()

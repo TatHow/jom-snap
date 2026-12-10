@@ -86,111 +86,6 @@ struct PausingMeter: View {
     }
 }
 
-struct SetupOverlay: View {
-    @ObservedObject var engine: GameEngine
-    let scale: CGFloat
-
-    var body: some View {
-        ZStack {
-            GeometryReader { g in
-                // Floor guide: where to stand.
-                Path { p in
-                    let w = g.size.width, h = g.size.height
-                    p.move(to: CGPoint(x: w * 0.28, y: h * 0.84))
-                    p.addLine(to: CGPoint(x: w * 0.72, y: h * 0.84))
-                    p.addLine(to: CGPoint(x: w * 0.92, y: h))
-                    p.addLine(to: CGPoint(x: w * 0.08, y: h))
-                    p.closeSubpath()
-                }
-                .fill(LinearGradient(colors: [Theme.mint.opacity(0.05), Theme.mint.opacity(0.35)], startPoint: .top, endPoint: .bottom))
-            }
-            .allowsHitTesting(false)
-
-            VStack(spacing: 12 * scale) {
-                HStack(alignment: .center) {
-                    LogoView(size: 60 * scale)
-                    Spacer()
-                    Snappy(size: 90 * scale, mood: engine.players.isEmpty ? .happy : .excited, time: engine.clock)
-                }
-                Text(engine.hint)
-                    .font(Theme.font(28 * scale, .black))
-                    .foregroundStyle(Theme.navy)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 26 * scale).padding(.vertical, 12 * scale)
-                    .partyCard(Theme.sun, radius: 30 * scale, scale: scale)
-                    .id(engine.hint)
-                    .transition(.scale.combined(with: .opacity))
-                if let d = engine.readyDeadline {
-                    PillBanner(text: "Starting in \(max(0, Int(ceil(d - engine.clock))))", size: 28 * scale, fill: Theme.sky)
-                }
-                Spacer()
-                HStack(spacing: 18 * scale) {
-                    ForEach(engine.players) { p in
-                        VStack(spacing: 6 * scale) {
-                            AvatarView(player: p, size: 92 * scale)
-                                .overlay(alignment: .bottomTrailing) {
-                                    if p.isReady {
-                                        Image(systemName: "checkmark.circle.fill")
-                                            .font(.system(size: 34 * scale))
-                                            .foregroundStyle(.white, Theme.mint)
-                                            .transition(.scale)
-                                    }
-                                }
-                            Text(p.isReady ? (p.profileName.map { "\($0) ✓" } ?? "Ready!") : p.name)
-                                .font(Theme.font(22 * scale, .black))
-                                .foregroundStyle(p.isReady ? Theme.mint : Theme.navy)
-                        }
-                        .padding(12 * scale)
-                        .partyCard(p.color, radius: 24 * scale, scale: scale)
-                        .scaleEffect(p.isReady ? 1.08 : 1)
-                        .transition(.scale.combined(with: .opacity))
-                    }
-                }
-                .padding(.bottom, 14 * scale)
-            }
-            .padding(.horizontal, 30 * scale).padding(.vertical, 18 * scale)
-            .animation(Theme.bounce, value: engine.players.map(\.isReady))
-            .animation(Theme.bounce, value: engine.players.count)
-            .animation(Theme.bounce, value: engine.hint)
-        }
-    }
-}
-
-struct LogoView: View {
-    let size: CGFloat
-
-    var body: some View {
-        HStack(spacing: size * 0.15) {
-            Image(systemName: "camera.aperture")
-                .font(.system(size: size * 0.7, weight: .black))
-                .foregroundStyle(.white)
-                .frame(width: size * 1.1, height: size * 1.1)
-                .background(Circle().fill(Theme.party).overlay(Circle().stroke(Color.white, lineWidth: size * 0.07)))
-            Text("Jom Snap!")
-                .font(Theme.font(size, .black))
-                .foregroundStyle(LinearGradient(colors: [Theme.sun, .white], startPoint: .top, endPoint: .bottom))
-                .outlined(Theme.navy, width: max(1.5, size / 22))
-                .rotationEffect(.degrees(-3))
-        }
-    }
-}
-
-struct LightMeter: View {
-    let level: Double
-    let scale: CGFloat
-
-    var body: some View {
-        let ok = level >= 0.14
-        HStack(spacing: 8 * scale) {
-            Image(systemName: ok ? "sun.max.fill" : "moon.fill").foregroundStyle(ok ? Theme.sun : Theme.coral)
-            ChunkyBar(value: min(1, level / 0.5), width: 110 * scale, height: 20 * scale)
-        }
-        .font(.system(size: 22 * scale, weight: .bold))
-        .padding(.horizontal, 14 * scale).padding(.vertical, 8 * scale)
-        .partyCard(radius: 24 * scale, scale: scale * 0.6)
-    }
-}
-
 struct StageTile: View {
     let stage: BoxStage
     let earned: Int
@@ -231,7 +126,8 @@ struct StageTile: View {
             .padding(.bottom, 12 * scale)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(shape.fill(LinearGradient(colors: stage.colors, startPoint: .top, endPoint: .bottom)))
+        // See-through over the live camera, like the game tiles.
+        .background(shape.fill(LinearGradient(colors: stage.colors.map { $0.opacity(hovered ? 0.6 : 0.4) }, startPoint: .top, endPoint: .bottom)))
         .overlay(shape.stroke(Color.white, lineWidth: 6 * scale))
         .overlay(shape.trim(from: 0, to: progress).stroke(Theme.sun, style: StrokeStyle(lineWidth: 12 * scale, lineCap: .round)))
         .shadow(color: Theme.navy.opacity(0.45), radius: 0, x: 0, y: 8 * scale)
@@ -350,7 +246,7 @@ struct ResultsOverlay: View {
                 }
             }
             .padding(.top, 24 * scale)
-            PillBanner(text: engine.mode.kind == .boxDodge && !engine.isParty && engine.nextStage != nil ? "Both hands up: next stage" : "Both hands up: game menu",
+            PillBanner(text: engine.mode.kind == .boxDodge && !engine.isParty && engine.nextStage != nil ? "Crown player, both hands up: next stage" : "Crown player, both hands up: pick a game",
                        size: 22 * scale, fill: Theme.sky)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: portrait ? .bottom : .bottomTrailing)
                 .padding(.trailing, portrait ? 0 : 40 * scale).padding(.bottom, portrait ? 40 * scale : 160 * scale)

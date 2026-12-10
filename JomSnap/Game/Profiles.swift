@@ -115,6 +115,24 @@ final class ProfileStore: ObservableObject {
         save()
     }
 
+    /// Drag and drop on the players screen: puts a profile at a new spot in the priority order.
+    func move(_ id: UUID, to index: Int) {
+        guard let from = profiles.firstIndex(where: { $0.id == id }) else { return }
+        let p = profiles.remove(at: from)
+        profiles.insert(p, at: max(0, min(profiles.count, index)))
+        save()
+    }
+
+    /// A retaken profile picture. Its face signature becomes the new anchor (first in the list).
+    func updatePhoto(_ id: UUID, photo: CGImage, signature: [Float]) {
+        guard let i = profiles.firstIndex(where: { $0.id == id }) else { return }
+        profiles[i].photo = UIImage(cgImage: photo).jpegData(compressionQuality: 0.85) ?? profiles[i].photo
+        var list = profiles[i].signatures
+        list.insert(signature, at: 0)
+        profiles[i].embeddings = Array(list.prefix(Self.maxSignatures))
+        save()
+    }
+
     /// 0 is the highest priority. Nil for guests.
     func priority(of id: UUID?) -> Int? {
         guard let id else { return nil }

@@ -212,7 +212,7 @@ enum TabletopOrientation: String, Codable, CaseIterable, Identifiable {
 }
 
 struct GameSettings: Codable, Equatable {
-    var camera: CameraChoice = .back
+    var camera: CameraChoice = .ultraWide
     var mirrorView = true
     /// -1 = automatic, otherwise a fixed rotation in degrees (0, 90, 180, 270).
     var cameraRotation = -1

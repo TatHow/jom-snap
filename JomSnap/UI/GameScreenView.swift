@@ -5,17 +5,29 @@ struct GameScreenView: View {
     @ObservedObject var engine: GameEngine
     var isTV: Bool
     var boost: CGFloat = 1
+    /// Tap targets that only exist on the phone (the TV can't be touched).
+    var onPlayers: (() -> Void)?
 
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
             GeometryReader { geo in
-                GameCanvas(engine: engine, size: geo.size, boost: boost)
+                GameCanvas(engine: engine, size: geo.size, boost: boost, onPlayers: onPlayers)
+                    .onAppear { reportAspect(geo.size) }
+                    .onChange(of: geo.size) { _, s in reportAspect(s) }
+                    .onChange(of: engine.tvConnected) { _, _ in reportAspect(geo.size) }
             }
             .clipped()
         }
         .ignoresSafeArea()
         .statusBarHidden()
+    }
+
+    /// The hand pointer is judged against the screen the players are watching: the TV when there is one.
+    private func reportAspect(_ s: CGSize) {
+        guard s.height > 0, isTV || !engine.tvConnected || engine.settings.tabletop else { return }
+        let a = s.width / s.height
+        if abs(engine.viewAspect - a) > 0.001 { engine.viewAspect = a }
     }
 }
 
@@ -23,6 +35,7 @@ struct GameCanvas: View {
     @ObservedObject var engine: GameEngine
     let size: CGSize
     var boost: CGFloat = 1
+    var onPlayers: (() -> Void)?
 
     private var portrait: Bool { size.height > size.width }
     /// UI scale so text and panels fit whatever the screen shape is (designed at 1280×720, or 760×1280 upright).
@@ -86,8 +99,8 @@ struct GameCanvas: View {
                 .aspectRatio(contentMode: .fill)
                 .frame(width: world.width, height: world.height)
                 .clipped()
-                .saturation(engine.phase == .setup || engine.phase == .results ? 0.85 : 1)
-                .overlay(Color.black.opacity([Phase.results, .scoreboard, .modeIntro, .menu].contains(engine.phase) ? 0.5 : 0.05))
+                .saturation(engine.phase == .results ? 0.85 : 1)
+                .overlay(Color.black.opacity([Phase.results, .scoreboard, .modeIntro].contains(engine.phase) ? 0.5 : 0.05))
         } else {
             LinearGradient(colors: [Color(red: 1, green: 0.25, blue: 0.55), Color(red: 1, green: 0.62, blue: 0.15)],
                            startPoint: .top, endPoint: .bottom)
@@ -116,8 +129,6 @@ struct GameCanvas: View {
                 case .setup:
                     for p in engine.players {
                         guard let pose = p.pose else { continue }
-                        let prog = p.isReady ? 1 : engine.holdProgress(.handsUp, player: p.id, hold: 1.0)
-                        SceneDrawer.drawRing(pose, color: p.color, progress: prog, in: &ctx, size: sz)
                         SceneDrawer.drawSkeleton(pose, color: p.color, lineWidth: 3, in: &ctx, size: sz)
                     }
                 case .telegraph, .live:
@@ -238,10 +249,10 @@ struct GameCanvas: View {
             case .needsCamera:
                 MessageCard(scale: scale, title: "Camera access needed",
                             text: "Jom Snap! needs the camera to see players. Turn it on in Settings > Privacy & Security > Camera > Jom Snap!.")
+            case .title:
+                TitleOverlay(engine: engine, scale: scale, size: size, onPlayers: onPlayers)
             case .setup:
-                SetupOverlay(engine: engine, scale: scale)
-            case .menu:
-                MenuOverlay(engine: engine, scale: scale, size: size)
+                StagingOverlay(engine: engine, scale: scale, size: size)
             case .modeIntro:
                 ModeIntroCard(engine: engine, scale: scale, size: size)
             case .scoreboard:
@@ -357,7 +368,9 @@ struct PlayerTagsLayer: View {
             if visible {
                 ForEach(engine.players.filter { !$0.isAway }) { p in
                     if let head = p.pose?.head {
+                        // See-through on the staging screen, where the picture keeps being re-checked.
                         PlayerTag(player: p, isMain: engine.mainPlayer?.id == p.id, scale: scale)
+                            .opacity(engine.phase == .setup ? 0.7 : 1)
                             .position(tagPoint(head, pose: p.pose))
                     }
                 }
