@@ -73,7 +73,8 @@ jobs:
           test -x build/Build/Products/Debug-iphonesimulator/JomSnap.app/JomSnap
 
       - name: Take screenshots
-        timeout-minutes: 10
+        # The crash log shots and the crash test add about three minutes to the Dodge & Grab clips.
+        timeout-minutes: 16
         run: |
           APP=build/Build/Products/Debug-iphonesimulator/JomSnap.app
           BID=$(/usr/libexec/PlistBuddy -c "Print CFBundleIdentifier" "$APP/Info.plist")
