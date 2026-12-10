@@ -2,12 +2,12 @@
 
 Update this file at the end of every session: what changed, what's unverified, and what's next.
 
-## Current state (2026-12-10: 1.9.0 (12) on branch `claude/v1.7-portrait-new-games`; v1.8.0 is the latest release)
-- Releases: v1.8.0 (current) and v1.7.1. The build's release job prunes anything older; this cloud session can't delete releases itself.
+## Current state (2026-12-10: 1.9.0 (12) released as v1.9.0 from branch `claude/v1.7-portrait-new-games`)
+- Releases: v1.9.0 (current, built from bace451) and v1.8.0. The build's release job prunes anything older; this cloud session can't delete releases itself.
 - Not merged to `main` yet: Kelvin merges once he's happy after playing.
 - Kelvin approved building 1.9.0 once the Opus review's fixes were in (2026-12-10).
 
-## 1.9.0 (this build)
+## 1.9.0 (released as v1.9.0)
 - **Opus review, every P1 fix** (`review-v1.8/fix-list.md` in the Claude project files): E1 (Xcode 26.6.0 and XcodeGen 2.49.0 pinned in both workflows), A4 stopgap (no mid-round face scan in the five games that score as they go), A3 (faces cut from full-size stills, in-game stills capped near 12 MP, decoded off the main thread), C2/C3 (player pictures under 128 px fall back to the initial; profile photos under 512 px say "Tap to retake photo"; profiles saved as HEIC), C1 (saved snapshots at the camera's full size), C4 (no text is ever scaled above 1 or rotated, so it stays sharp), C5 (TV gets its best screen mode and overscan insets), B3 (profile pictures decoded once), B5 (staging face scans slow down once a person is settled), B6 (one Vision face pass per snapshot), B7 (heat guard: lighter effects and slower scans when warm, a pause between rounds when hot), B8 (face model loads at launch off the main thread, sound effects built once, no 720p preset), A6 (exposure capped at 1/120 s during rounds). P2 (fairness), P3 (smoothness and heat) and P4 (polish) are still open.
 - **Results screen works like staging** (Kelvin): the camera stays bright and live, profile pictures float over heads, the winner and final scores sit under see-through tiles along the top: Next stage (Dodge & Grab only), Play again, Pick a game, Finish (title screen, camera off). The main player's hand picks, after a 2.5 s wait so celebrating arms don't pick anything (`GameEngine.updateResults`, `ResultsChoice`). The old "both hands up to continue" is gone. New tile art: Mini Arcade's arcade machine (`TileArcade`) and Platformer's flag (`TileFlag`).
 - **Hold to pick is a setting** (`GameSettings.pointerHold`, Settings → Game → Hold to pick: 2 to 5 s, default 3 s; Kelvin). `GameEngine.pickHold` reads it. `GameSettings` now decodes field by field, so a new field no longer resets everyone's settings: no key bump needed (still `v6`).
