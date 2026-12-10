@@ -104,6 +104,11 @@ struct HostPanel: View {
                                   systemImage: ModeKind.boxDodge.symbol)
                         }
                     }
+                    Button {
+                        engine.startParty()
+                    } label: {
+                        Label("Party mode (3 random games)", systemImage: "party.popper.fill")
+                    }
                     ForEach(ModeKind.allCases.filter { $0 != .boxDodge }) { kind in
                         Button {
                             engine.startMatch(kind)
@@ -113,7 +118,7 @@ struct HostPanel: View {
                     }
                 case .results:
                     Button("Play again") { engine.startMatch() }
-                    if engine.mode.kind == .boxDodge, let next = engine.nextStage {
+                    if engine.mode.kind == .boxDodge && !engine.isParty, let next = engine.nextStage {
                         Button("Next stage: \(next.title)") { engine.pick(stage: next) }
                     }
                     Button("Game menu") { engine.openMenu() }
@@ -132,6 +137,14 @@ struct HostPanel: View {
                 }
             }
 
+            Section("Players") {
+                NavigationLink {
+                    ProfilesView(engine: engine)
+                } label: {
+                    Label("Profiles (\(ProfileStore.shared.profiles.count))", systemImage: "person.crop.circle.badge.checkmark")
+                }
+            }
+
             Section("Snapshots") {
                 NavigationLink("Snapshot gallery (\(engine.snapshots.count))") { GalleryView(engine: engine) }
             }
@@ -146,6 +159,11 @@ struct HostPanel: View {
             }
 
             Section("Settings") {
+                if engine.settings.tabletop {
+                    Picker("Tabletop screen", selection: $engine.settings.tabletopOrientation) {
+                        ForEach(TabletopOrientation.allCases) { Text($0.label).tag($0) }
+                    }
+                }
                 Picker("Camera", selection: $engine.settings.camera) {
                     ForEach(CameraChoice.allCases) { Text($0.label).tag($0) }
                 }
@@ -168,7 +186,7 @@ struct HostPanel: View {
 
             Section {
                 Text("Gestures: raise both hands to lock in or open the game menu. In the menu, raise a hand to point and hold still to pick. Both hands on your head for 1 s pauses. A T-pose for 1 s skips ahead.")
-                Text("Privacy: all camera processing stays on this iPhone. Face avatars are kept only while the app is open. Snapshots are saved only when you tap Save.")
+                Text("Privacy: all camera processing stays on this iPhone. Guest face pictures are kept only while the app is open. Profiles (name, picture and face prints for recognition) are saved on this iPhone only when you create one, and you can delete them any time. Snapshots are saved only when you tap Save.")
             }
             .font(.footnote)
             .foregroundStyle(.secondary)
@@ -320,5 +338,221 @@ struct SnapshotDetail: View {
             }
             Button("Cancel", role: .cancel) {}
         }
+    }
+}
+
+// MARK: - Profiles
+
+/// Saved players: create one with a properly taken profile picture, rename, delete, or save a guest.
+struct ProfilesView: View {
+    @ObservedObject var engine: GameEngine
+    @ObservedObject private var store = ProfileStore.shared
+    @State private var renaming: Profile?
+    @State private var newName = ""
+    @State private var savingGuest: Player?
+    @State private var confirmDeleteAll = false
+
+    private var guests: [Player] { engine.players.filter { $0.profileID == nil && $0.avatar != nil } }
+
+    var body: some View {
+        List {
+            Section {
+                NavigationLink {
+                    ProfileCaptureView(engine: engine)
+                } label: {
+                    Label("New profile", systemImage: "person.crop.circle.badge.plus")
+                }
+            } footer: {
+                Text("Stand in front of the game camera and take a profile picture. In a game, Jom Snap! recognizes your face and shows your name and picture.")
+            }
+
+            if !store.profiles.isEmpty {
+                Section("Saved profiles") {
+                    ForEach(store.profiles) { p in
+                        Button {
+                            newName = p.name
+                            renaming = p
+                        } label: {
+                            HStack(spacing: 12) {
+                                profileImage(p).frame(width: 48, height: 48).clipShape(Circle())
+                                    .overlay(Circle().stroke(p.color, lineWidth: 3))
+                                VStack(alignment: .leading) {
+                                    Text(p.name).font(.headline)
+                                    Text(engine.players.contains { $0.profileID == p.id } ? "Playing now" : "\(p.prints.count) face prints")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .onDelete { idx in
+                        store.delete(Set(idx.map { store.profiles[$0].id }))
+                        engine.refreshProfileNames()
+                    }
+                }
+            }
+
+            if !guests.isEmpty {
+                Section("Guests playing now") {
+                    ForEach(guests) { g in
+                        Button {
+                            newName = ""
+                            savingGuest = g
+                        } label: {
+                            HStack(spacing: 12) {
+                                AvatarView(player: g, size: 48)
+                                Text("Save \(g.name) as a profile")
+                            }
+                        }
+                    }
+                }
+            }
+
+            if !store.profiles.isEmpty {
+                Section {
+                    Button("Delete all profiles and face data", role: .destructive) { confirmDeleteAll = true }
+                }
+            }
+        }
+        .navigationTitle("Profiles")
+        .alert("Rename", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            TextField("Name", text: $newName)
+            Button("Save") {
+                if let p = renaming { store.rename(p.id, to: newName); engine.refreshProfileNames() }
+                renaming = nil
+            }
+            Button("Cancel", role: .cancel) { renaming = nil }
+        }
+        .alert("Name this player", isPresented: Binding(get: { savingGuest != nil }, set: { if !$0 { savingGuest = nil } })) {
+            TextField("Name", text: $newName)
+            Button("Save") {
+                if let g = savingGuest { engine.saveGuest(g.id, name: newName) }
+                savingGuest = nil
+            }
+            Button("Cancel", role: .cancel) { savingGuest = nil }
+        }
+        .confirmationDialog("Delete every profile, picture and face print on this iPhone?", isPresented: $confirmDeleteAll, titleVisibility: .visible) {
+            Button("Delete all", role: .destructive) {
+                store.deleteAll()
+                engine.refreshProfileNames()
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+
+    @ViewBuilder private func profileImage(_ p: Profile) -> some View {
+        if let img = p.image {
+            Image(decorative: img, scale: 1).resizable().scaledToFill()
+        } else {
+            Circle().fill(p.color)
+        }
+    }
+}
+
+/// Takes a profile picture with the game camera: live preview with a face guide, a 3-2-1 countdown,
+/// then a check that a clear face was found.
+struct ProfileCaptureView: View {
+    @ObservedObject var engine: GameEngine
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var countdown: Int?
+    @State private var shot: VisionJobs.ProfileShot?
+    @State private var extraPrint: Data?
+    @State private var message: String?
+    @State private var busy = false
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 18) {
+                ZStack {
+                    if let shot {
+                        Image(decorative: shot.photo, scale: 1).resizable().scaledToFill()
+                    } else if let frame = engine.liveFrame {
+                        Image(decorative: frame, scale: 1).resizable().scaledToFill()
+                    } else {
+                        Color.black
+                    }
+                    if shot == nil {
+                        Circle().stroke(Color.white, style: StrokeStyle(lineWidth: 4, dash: [12, 8]))
+                            .padding(40)
+                        if let c = countdown {
+                            Text("\(c)").font(.system(size: 120, weight: .black, design: .rounded))
+                                .foregroundStyle(.white).shadow(radius: 8)
+                        }
+                    }
+                }
+                .frame(width: 280, height: 280)
+                .clipShape(Circle())
+                .overlay(Circle().stroke(Theme.coral, lineWidth: 6))
+
+                Text(shot == nil
+                     ? "Stand in front of the game camera, about 1 m away, facing it. Look at the camera and smile!"
+                     : "Looking good! Save it, or take another.")
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(.secondary)
+                if let message { Text(message).foregroundStyle(.red).multilineTextAlignment(.center) }
+
+                TextField("Name", text: $name)
+                    .textFieldStyle(.roundedBorder)
+                    .textInputAutocapitalization(.words)
+                    .frame(maxWidth: 320)
+
+                if shot == nil {
+                    Button {
+                        startCountdown()
+                    } label: {
+                        Label("Take profile picture", systemImage: "camera.fill").frame(maxWidth: 280)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(busy || countdown != nil)
+                } else {
+                    HStack {
+                        Button("Retake") {
+                            shot = nil
+                            message = nil
+                        }
+                        .buttonStyle(.bordered)
+                        Button("Save profile") {
+                            guard let shot else { return }
+                            ProfileStore.shared.add(name: name, photo: shot.photo, prints: [shot.print] + (extraPrint.map { [$0] } ?? []))
+                            dismiss()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                }
+            }
+            .padding()
+        }
+        .navigationTitle("New profile")
+    }
+
+    private func startCountdown() {
+        message = nil
+        countdown = 3
+        func step(_ n: Int) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                if n > 1 {
+                    countdown = n - 1
+                    SoundFX.shared.tick()
+                    step(n - 1)
+                } else {
+                    countdown = nil
+                    busy = true
+                    SoundFX.shared.shutter()
+                    engine.captureProfileShot { result, extra in
+                        busy = false
+                        if let result, result.quality >= 0.2 {
+                            shot = result
+                            extraPrint = extra
+                        } else {
+                            message = result == nil ? "No face found. Move a little closer and face the camera." : "That one was blurry. Hold still and try again."
+                        }
+                    }
+                }
+            }
+        }
+        SoundFX.shared.tick()
+        step(3)
     }
 }

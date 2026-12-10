@@ -176,9 +176,12 @@ struct Player: Identifiable {
     var pose: Pose?
     var lastSeen: Double = 0
     var isAway = false
+    /// Set when face recognition matched a saved profile.
+    var profileID: UUID?
+    var profileName: String?
 
     var color: Color { PlayerPalette.color(id) }
-    var name: String { "P\(id + 1)" }
+    var name: String { profileName ?? "P\(id + 1)" }
 }
 
 // MARK: - Settings
@@ -195,6 +198,19 @@ enum CameraChoice: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+/// How the phone screen turns in tabletop mode. TV mode is always landscape.
+enum TabletopOrientation: String, Codable, CaseIterable, Identifiable {
+    case auto, portrait, landscape
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .auto: return "Follow the phone"
+        case .portrait: return "Portrait"
+        case .landscape: return "Landscape"
+        }
+    }
+}
+
 struct GameSettings: Codable, Equatable {
     var camera: CameraChoice = .back
     var mirrorView = true
@@ -202,12 +218,14 @@ struct GameSettings: Codable, Equatable {
     var cameraRotation = -1
     /// Phone on a table, game on the phone's own (front) screen, back wide camera, upper-body scoring.
     var tabletop = false
+    /// Tabletop only: portrait, landscape, or follow how the phone is held.
+    var tabletopOrientation: TabletopOrientation = .auto
     var announcer = true
     var upperBodyOnly = false
     var tvDelay: Double = 0.4
     var roundsPerMatch = 6
 
-    private static let key = "JomSnap.settings.v5"
+    private static let key = "JomSnap.settings.v6"
 
     static func load() -> GameSettings {
         guard let data = UserDefaults.standard.data(forKey: key),
@@ -239,6 +257,17 @@ struct Seg {
 
     func contains(_ p: CGPoint, tolerance: CGFloat = 1.0) -> Bool { distance(to: p) <= r * tolerance }
 
+    /// Distance in camera-height units: x is stretched by the image aspect (width / height),
+    /// so round shapes stay round on wide and tall screens. `r` is in the same units.
+    func distance(to p: CGPoint, aspect: CGFloat) -> CGFloat {
+        let a2 = CGPoint(x: a.x * aspect, y: a.y), b2 = CGPoint(x: b.x * aspect, y: b.y)
+        return Seg(a: a2, b: b2, r: r).distance(to: CGPoint(x: p.x * aspect, y: p.y))
+    }
+
+    func contains(_ p: CGPoint, aspect: CGFloat, tolerance: CGFloat = 1.0) -> Bool {
+        distance(to: p, aspect: aspect) <= r * tolerance
+    }
+
     func scaled(about c: CGPoint, by s: CGFloat) -> Seg {
         Seg(a: CGPoint(x: c.x + (a.x - c.x) * s, y: c.y + (a.y - c.y) * s),
             b: CGPoint(x: c.x + (b.x - c.x) * s, y: c.y + (b.y - c.y) * s),
@@ -251,6 +280,29 @@ enum DrawItem {
     case goodie(center: CGPoint, radius: CGFloat, solid: Bool, collected: Bool)
     case light(green: Bool)
     case facePrompt(Int, live: Bool)
+    // Positions are normalized to the camera image; sizes (r, radius) are in camera-height units.
+    /// Hole in the Wall: a brick wall with body-shaped holes. `approach` 0...1 grows the wall toward the players.
+    case wall(holes: [[Seg]], approach: Double, solid: Bool)
+    /// Laser Grid: one beam.
+    case laser(Seg, solid: Bool)
+    /// Paint Splat: a falling paint blob for team 0 or 1.
+    case blob(center: CGPoint, radius: CGFloat, team: Int, popped: Bool, ghost: Bool)
+    /// Hot Potato: the bomb and how much of its fuse is left (1 = full).
+    case bomb(center: CGPoint, radius: CGFloat, fuse: Double, landed: Bool)
+    /// Mirror Me: the pose to copy, as joint points inside a unit square.
+    case mirrorTarget(points: [Joint: CGPoint], color: Int, live: Bool, label: String)
+    /// Team Shape: dots to cover; `covered` is filled in after judging.
+    case shapeTarget(dots: [CGPoint], covered: [Bool], radius: CGFloat, solid: Bool, label: String)
+    /// Rhythm Dodge and Boss Battle: a zone that slams down (`warn` = still a warning).
+    case slam(CGRect, warn: Bool, alpha: Double, hue: Int)
+    /// Rhythm Dodge: beat counter and combo.
+    case beatMeter(beat: Int, total: Int, combo: Int)
+    /// Boss Battle: the boss and its health (0...1).
+    case boss(center: CGPoint, size: CGFloat, hp: Double, level: Int, hurt: Bool)
+    /// Boss Battle: a glowing weak point to punch.
+    case weakPoint(center: CGPoint, radius: CGFloat, hit: Bool, solid: Bool)
+    /// Rubber Band Jump: the band at height y, the knot sweeping along it, and whether to jump (low) or duck (high).
+    case band(y: CGFloat, knotX: CGFloat, low: Bool, solid: Bool)
 }
 
 // MARK: - Round results and snapshots

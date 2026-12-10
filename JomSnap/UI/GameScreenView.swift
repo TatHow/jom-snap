@@ -24,8 +24,12 @@ struct GameCanvas: View {
     let size: CGSize
     var boost: CGFloat = 1
 
-    /// UI scale so text and panels fit whatever the screen shape is.
-    private var scale: CGFloat { max(0.3, min(size.width / 1280, size.height / 720)) * boost }
+    private var portrait: Bool { size.height > size.width }
+    /// UI scale so text and panels fit whatever the screen shape is (designed at 1280×720, or 760×1280 upright).
+    private var scale: CGFloat {
+        portrait ? max(0.3, min(size.width / 760, size.height / 1280))
+                 : max(0.3, min(size.width / 1280, size.height / 720)) * boost
+    }
     /// The camera world in the camera image's own shape, scaled to fill the screen (edges may be cropped).
     private var world: CGSize {
         let a = max(0.2, engine.frameAspect)
@@ -53,6 +57,7 @@ struct GameCanvas: View {
                     .allowsHitTesting(false)
             }
             hud
+            SplashLayer(engine: engine, scale: scale)
             phaseOverlay
             if engine.isPaused { PausedOverlay(scale: scale) }
             Color.white.opacity(engine.flash).allowsHitTesting(false)
@@ -67,6 +72,9 @@ struct GameCanvas: View {
             }
         }
         .frame(width: size.width, height: size.height)
+        .environment(\.portraitLayout, portrait)
+        .onAppear { if engine.portraitLayout != portrait { engine.portraitLayout = portrait } }
+        .onChange(of: portrait) { _, p in engine.portraitLayout = p }
     }
 
     @ViewBuilder private var background: some View {
@@ -160,10 +168,14 @@ struct GameCanvas: View {
 
     // MARK: HUD
 
+    private var topBarLayout: AnyLayout {
+        portrait ? AnyLayout(VStackLayout(spacing: 10 * scale)) : AnyLayout(HStackLayout(alignment: .top))
+    }
+
     @ViewBuilder private var hud: some View {
         if [Phase.telegraph, .live, .snapshot, .reveal].contains(engine.phase) {
             VStack(spacing: 0) {
-                HStack(alignment: .top) {
+                topBarLayout {
                     HStack(spacing: 10 * scale) {
                         Image(systemName: engine.mode.kind.symbol)
                             .font(.system(size: 22 * scale, weight: .bold))
@@ -178,7 +190,7 @@ struct GameCanvas: View {
                     }
                     .padding(.leading, 6 * scale).padding(.trailing, 18 * scale).padding(.vertical, 6 * scale)
                     .partyCard(radius: 30 * scale, scale: scale)
-                    Spacer()
+                    if !portrait { Spacer() }
                     HStack(spacing: 8 * scale) {
                         ForEach(engine.players) { p in
                             HStack(spacing: 6 * scale) {
@@ -204,7 +216,7 @@ struct GameCanvas: View {
                         .transition(.scale(scale: 0.3).combined(with: .opacity))
                 }
                 Spacer()
-                if engine.phase == .live {
+                if engine.phase == .live && !engine.mode.hidesCountdown {
                     let left = engine.phaseDuration - engine.elapsed
                     CountdownBadge(number: max(0, Int(ceil(left))), size: 120 * scale, pulse: left - floor(left))
                         .padding(.bottom, 24 * scale)
@@ -230,10 +242,9 @@ struct GameCanvas: View {
             case .menu:
                 MenuOverlay(engine: engine, scale: scale, size: size)
             case .modeIntro:
-                ModeIntroCard(kind: engine.mode.kind, stage: engine.mode.kind == .boxDodge ? engine.stage : nil,
-                              scale: scale, elapsed: engine.elapsed)
+                ModeIntroCard(engine: engine, scale: scale, size: size)
             case .scoreboard:
-                ScoreboardOverlay(engine: engine, scale: scale, title: "Round \(engine.round + 1) of \(engine.totalRounds)")
+                ScoreboardOverlay(engine: engine, scale: scale, maxWidth: size.width * 0.94, title: "Round \(engine.round + 1) of \(engine.totalRounds)")
             case .results:
                 ResultsOverlay(engine: engine, scale: scale)
             default:

@@ -60,6 +60,13 @@ final class Tracker {
         tracks = tracks.filter { ids.contains($0.key) }
     }
 
+    /// Face recognition found two players' people the wrong way round: swap what each track follows.
+    func swap(_ a: Int, _ b: Int) {
+        guard let ta = tracks[a], let tb = tracks[b] else { return }
+        tracks[a] = Track(id: a, pose: tb.pose, lastSeen: tb.lastSeen)
+        tracks[b] = Track(id: b, pose: ta.pose, lastSeen: ta.lastSeen)
+    }
+
     /// Adds a new player track for a person who joined mid-match.
     func add(pose: Pose, now: Double, maxTracks: Int) -> Int? {
         guard let id = (0..<maxTracks).first(where: { tracks[$0] == nil }) else { return nil }

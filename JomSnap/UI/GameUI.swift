@@ -1,0 +1,446 @@
+import SwiftUI
+
+// Party-game presentation: the Snappy mascot, big GO!/SNAP! splashes, the paged game board menu,
+// and the how-to-play screen where everyone raises their hands when ready.
+
+private struct PortraitLayoutKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// The game screen is upright (tabletop mode held in portrait).
+    var portraitLayout: Bool {
+        get { self[PortraitLayoutKey.self] }
+        set { self[PortraitLayoutKey.self] = newValue }
+    }
+}
+
+// MARK: - Snappy, the camera mascot
+
+/// Jom Snap!'s host: a little camera with a lens eye, legs and a flash bulb. Drawn in code, no assets.
+struct Snappy: View {
+    var size: CGFloat
+    var mood: Mood = .happy
+    var time: Double = 0
+
+    enum Mood { case happy, excited, wow }
+
+    var body: some View {
+        let s = size
+        ZStack {
+            // Legs.
+            HStack(spacing: s * 0.22) {
+                Capsule().fill(Theme.navy).frame(width: s * 0.09, height: s * 0.22)
+                Capsule().fill(Theme.navy).frame(width: s * 0.09, height: s * 0.22)
+            }
+            .offset(y: s * 0.38)
+            // Body.
+            RoundedRectangle(cornerRadius: s * 0.18)
+                .fill(LinearGradient(colors: [Theme.coral, Color(red: 0.95, green: 0.25, blue: 0.4)], startPoint: .top, endPoint: .bottom))
+                .frame(width: s * 0.86, height: s * 0.62)
+                .overlay(RoundedRectangle(cornerRadius: s * 0.18).stroke(Color.white, lineWidth: s * 0.04))
+                .offset(y: s * 0.05)
+            // Flash bulb and shutter button.
+            RoundedRectangle(cornerRadius: s * 0.05).fill(Theme.sun)
+                .frame(width: s * 0.2, height: s * 0.12)
+                .overlay(RoundedRectangle(cornerRadius: s * 0.05).stroke(Color.white, lineWidth: s * 0.025))
+                .offset(x: -s * 0.24, y: -s * 0.3)
+            Capsule().fill(Color.white).frame(width: s * 0.14, height: s * 0.07).offset(x: s * 0.26, y: -s * 0.28)
+            // Lens eye.
+            Circle().fill(Color.white).frame(width: s * 0.44)
+                .offset(y: s * 0.05)
+            Circle().fill(Theme.navy).frame(width: s * 0.34)
+                .overlay(Circle().fill(Color(red: 0.35, green: 0.6, blue: 1)).frame(width: s * 0.18))
+                .overlay(Circle().fill(Color.white).frame(width: s * 0.08).offset(x: -s * 0.06, y: -s * 0.06))
+                .scaleEffect(mood == .wow ? 1.12 : 1)
+                .offset(y: s * 0.05)
+            // Cheeks and mouth.
+            HStack(spacing: s * 0.5) {
+                Circle().fill(Color.pink.opacity(0.6)).frame(width: s * 0.09)
+                Circle().fill(Color.pink.opacity(0.6)).frame(width: s * 0.09)
+            }
+            .offset(y: s * 0.2)
+            mouth.offset(y: s * 0.3)
+        }
+        .frame(width: s, height: s)
+        .offset(y: CGFloat(sin(time * 3)) * s * 0.03)
+        .rotationEffect(.degrees(sin(time * 2) * 3))
+    }
+
+    @ViewBuilder private var mouth: some View {
+        switch mood {
+        case .happy:
+            Capsule().fill(Theme.navy).frame(width: size * 0.16, height: size * 0.04)
+        case .excited:
+            UnevenRoundedRectangle(bottomLeadingRadius: size * 0.08, bottomTrailingRadius: size * 0.08)
+                .fill(Theme.navy).frame(width: size * 0.18, height: size * 0.08)
+        case .wow:
+            Ellipse().fill(Theme.navy).frame(width: size * 0.09, height: size * 0.11)
+        }
+    }
+}
+
+// MARK: - GO! and SNAP! splashes
+
+struct SplashLayer: View {
+    @ObservedObject var engine: GameEngine
+    let scale: CGFloat
+
+    var body: some View {
+        ZStack {
+            if engine.phase == .live && engine.elapsed < 0.9 {
+                splash("GO!", colors: [Theme.mint, Color(red: 0.1, green: 0.7, blue: 0.5)], t: engine.elapsed / 0.9)
+            } else if engine.phase == .snapshot {
+                splash("SNAP!", colors: [Theme.sun, Color(red: 1, green: 0.55, blue: 0.1)], t: min(1, engine.elapsed / 0.9))
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
+    private func splash(_ text: String, colors: [Color], t: Double) -> some View {
+        let pop = t < 0.25 ? 0.4 + 2.6 * t : 1.05 - 0.05 * t
+        return ZStack {
+            BurstShape(points: 14)
+                .fill(LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom))
+                .overlay(BurstShape(points: 14).stroke(Color.white, lineWidth: 10 * scale))
+                .frame(width: 520 * scale, height: 340 * scale)
+                .rotationEffect(.degrees(t * 25))
+            Text(text)
+                .font(Theme.font(150 * scale, .black))
+                .foregroundStyle(.white)
+                .outlined(Theme.navy, width: 5 * scale)
+                .rotationEffect(.degrees(-6))
+        }
+        .scaleEffect(pop)
+        .opacity(t > 0.8 ? (1 - t) * 5 : 1)
+    }
+}
+
+/// A comic-book burst.
+struct BurstShape: Shape {
+    let points: Int
+
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        let c = CGPoint(x: rect.midX, y: rect.midY)
+        let n = points * 2
+        for i in 0...n {
+            let a = CGFloat(i) / CGFloat(n) * 2 * .pi - .pi / 2
+            let k: CGFloat = i % 2 == 0 ? 1 : 0.72
+            let q = CGPoint(x: c.x + cos(a) * rect.width / 2 * k, y: c.y + sin(a) * rect.height / 2 * k)
+            if i == 0 { p.move(to: q) } else { p.addLine(to: q) }
+        }
+        p.closeSubpath()
+        return p
+    }
+}
+
+// MARK: - Game board menu
+
+struct MenuOverlay: View {
+    @ObservedObject var engine: GameEngine
+    let scale: CGFloat
+    let size: CGSize
+    @Environment(\.portraitLayout) private var portrait
+
+    private var tiles: [MenuTile] { MenuPages.tiles(engine.menuPage) }
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Theme.sky.opacity(0.9).allowsHitTesting(false)
+            SunburstView().allowsHitTesting(false)
+            BoardDots().opacity(0.25).allowsHitTesting(false)
+            header
+                .frame(width: size.width)
+                .padding(.top, size.height * (portrait ? 0.03 : 0.035))
+
+            if engine.showingStages {
+                ForEach(Array(BoxStage.allCases.enumerated()), id: \.element) { i, stage in
+                    let r = MenuLayout.rect(i, count: BoxStage.allCases.count, portrait: portrait)
+                    let hovered = engine.menuHover == i
+                    StageTile(stage: stage, earned: engine.stageStars[stage.rawValue] ?? 0, scale: scale, hovered: hovered, progress: hovered ? engine.menuHoverProgress : 0, time: engine.clock)
+                        .frame(width: r.width * size.width, height: r.height * size.height)
+                        .position(x: r.midX * size.width, y: r.midY * size.height)
+                        .onTapGesture { engine.pick(stage: stage) }
+                }
+                Text("◀ Back")
+                    .font(Theme.font(22 * scale, .black)).foregroundStyle(Theme.navy)
+                    .padding(.horizontal, 18 * scale).padding(.vertical, 8 * scale)
+                    .partyCard(radius: 22 * scale, scale: scale * 0.6)
+                    .position(x: 90 * scale, y: size.height - 40 * scale)
+                    .onTapGesture { engine.closeStages() }
+            } else {
+                ForEach(Array(tiles.enumerated()), id: \.element) { i, tile in
+                    let r = MenuLayout.rect(i, count: tiles.count, portrait: portrait)
+                    let hovered = engine.menuHover == i
+                    MenuTileView(tile: tile, scale: scale * (portrait ? 0.8 : 0.72), hovered: hovered,
+                                 progress: hovered ? engine.menuHoverProgress : 0, time: engine.clock)
+                        .frame(width: r.width * size.width, height: r.height * size.height)
+                        .position(x: r.midX * size.width, y: r.midY * size.height)
+                        .onTapGesture { engine.choose(tile) }
+                }
+            }
+
+            if let c = engine.menuCursor {
+                let color = engine.menuOwner.map(PlayerPalette.color) ?? .white
+                Image(systemName: "hand.point.up.left.fill")
+                    .font(.system(size: 56 * scale, weight: .bold))
+                    .foregroundStyle(.white)
+                    .shadow(color: color, radius: 10)
+                    .background(Circle().fill(color.opacity(0.6)).frame(width: 90 * scale, height: 90 * scale))
+                    .position(x: c.x * size.width, y: c.y * size.height)
+                    .allowsHitTesting(false)
+            }
+        }
+        .frame(width: size.width, height: size.height)
+        .animation(Theme.bounce, value: engine.menuHover)
+        .animation(Theme.bounce, value: engine.showingStages)
+        .animation(Theme.bounce, value: engine.menuPage)
+    }
+
+    private var header: some View {
+        HStack(spacing: 16 * scale) {
+            Snappy(size: 90 * scale, mood: .excited, time: engine.clock)
+            VStack(alignment: .leading, spacing: 4 * scale) {
+                PillBanner(text: engine.showingStages ? "Dodge & Grab: pick a stage!" : "Pick a game!", size: 40 * scale)
+                Text(engine.showingStages ? "Earn up to 3 ★ per stage · T-pose to go back" : "Raise a hand to point · hold still to pick")
+                    .font(Theme.font(20 * scale, .heavy)).foregroundStyle(.white).outlined(Theme.navy.opacity(0.5))
+                if !engine.showingStages {
+                    HStack(spacing: 8 * scale) {
+                        ForEach(0..<MenuPages.pages.count, id: \.self) { i in
+                            Capsule().fill(i == engine.menuPage ? Theme.sun : Color.white.opacity(0.5))
+                                .frame(width: (i == engine.menuPage ? 34 : 14) * scale, height: 14 * scale)
+                                .overlay(Capsule().stroke(Theme.navy.opacity(0.4), lineWidth: 2 * scale))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Faint board-game dots behind the menu.
+struct BoardDots: View {
+    var body: some View {
+        Canvas { ctx, sz in
+            let step: CGFloat = max(24, sz.width / 22)
+            var y: CGFloat = step / 2
+            var row = 0
+            while y < sz.height {
+                var x: CGFloat = row % 2 == 0 ? step / 2 : step
+                while x < sz.width {
+                    let r = step * 0.12
+                    ctx.fill(Path(ellipseIn: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r)), with: .color(.white))
+                    x += step
+                }
+                y += step * 0.866
+                row += 1
+            }
+        }
+    }
+}
+
+struct MenuTileView: View {
+    let tile: MenuTile
+    let scale: CGFloat
+    let hovered: Bool
+    let progress: Double
+    let time: Double
+
+    private var title: String {
+        switch tile {
+        case let .mode(k): return k.title
+        case .party: return "Party Mode"
+        case let .page(n): return n == 0 ? "Back to start" : "More games"
+        }
+    }
+
+    private var subtitle: String {
+        switch tile {
+        case let .mode(k): return k.howTo
+        case .party: return "3 random games, one big scoreboard!"
+        case let .page(n): return n == 0 ? "Page 1" : "Page \(n + 1) of \(MenuPages.pages.count)"
+        }
+    }
+
+    private var symbol: String {
+        switch tile {
+        case let .mode(k): return k.symbol
+        case .party: return "party.popper.fill"
+        case let .page(n): return n == 0 ? "arrow.uturn.backward" : "arrow.right"
+        }
+    }
+
+    private var colors: [Color] {
+        switch tile {
+        case let .mode(k): return k.colors
+        case .party: return [Theme.sun, Theme.coral]
+        case .page: return [Color.white.opacity(0.35), Color.white.opacity(0.15)]
+        }
+    }
+
+    private var dashPattern: [CGFloat] {
+        if case .page = tile { return [20 * scale, 14 * scale] }
+        return []
+    }
+
+    private var isNew: Bool {
+        if case let .mode(k) = tile { return ![.boxDodge, .statueTag, .funnyFaces].contains(k) }
+        return false
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 36 * scale)
+        VStack(spacing: 10 * scale) {
+            ZStack {
+                Circle().fill(Color.white.opacity(0.25))
+                if case .party = tile {
+                    Snappy(size: 120 * scale, mood: .excited, time: time)
+                } else {
+                    Image(systemName: symbol)
+                        .font(.system(size: 76 * scale, weight: .bold))
+                        .foregroundStyle(.white)
+                        .shadow(color: Theme.navy.opacity(0.35), radius: 0, x: 0, y: 4 * scale)
+                }
+            }
+            .frame(width: 150 * scale, height: 150 * scale)
+            .rotationEffect(.degrees(hovered ? sin(time * 8) * 6 : 0))
+            Text(title)
+                .font(Theme.font(42 * scale, .black))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+                .outlined(Theme.navy.opacity(0.45), width: 2 * scale)
+                .padding(.horizontal, 12 * scale)
+            Text(subtitle)
+                .font(Theme.font(20 * scale, .bold))
+                .foregroundStyle(.white.opacity(0.95))
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+                .minimumScaleFactor(0.7)
+                .padding(.horizontal, 20 * scale)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(shape.fill(LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom)))
+        .overlay(shape.stroke(Color.white, style: StrokeStyle(lineWidth: 8 * scale, dash: dashPattern)))
+        .overlay(shape.trim(from: 0, to: progress).stroke(Theme.sun, style: StrokeStyle(lineWidth: 16 * scale, lineCap: .round)))
+        .overlay(alignment: .topTrailing) {
+            if isNew {
+                Text("NEW!")
+                    .font(Theme.font(22 * scale, .black)).foregroundStyle(Theme.navy)
+                    .padding(.horizontal, 12 * scale).padding(.vertical, 4 * scale)
+                    .background(Capsule().fill(Theme.sun))
+                    .overlay(Capsule().stroke(Color.white, lineWidth: 3 * scale))
+                    .rotationEffect(.degrees(12))
+                    .offset(x: 8 * scale, y: -10 * scale)
+            }
+        }
+        .shadow(color: Theme.navy.opacity(0.45), radius: 0, x: 0, y: 10 * scale)
+        .scaleEffect(hovered ? 1.06 : 1)
+        .rotationEffect(.degrees(hovered ? -1.5 : 0))
+    }
+}
+
+// MARK: - How to play (before each game)
+
+struct ModeIntroCard: View {
+    @ObservedObject var engine: GameEngine
+    let scale: CGFloat
+    let size: CGSize
+    @Environment(\.portraitLayout) private var portrait
+
+    private var kind: ModeKind { engine.mode.kind }
+
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: kind.colors.map { $0.opacity(0.92) }, startPoint: .topLeading, endPoint: .bottomTrailing)
+            SunburstView().opacity(0.6)
+            let layout = portrait ? AnyLayout(VStackLayout(spacing: 22 * scale)) : AnyLayout(HStackLayout(alignment: .center, spacing: 36 * scale))
+            layout {
+                howTo
+                readyPanel
+            }
+            .padding(30 * scale)
+        }
+    }
+
+    private var howTo: some View {
+        VStack(alignment: .leading, spacing: 14 * scale) {
+            HStack(spacing: 14 * scale) {
+                Image(systemName: kind.symbol)
+                    .font(.system(size: 54 * scale, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 100 * scale, height: 100 * scale)
+                    .background(Circle().fill(LinearGradient(colors: kind.colors, startPoint: .top, endPoint: .bottom))
+                        .overlay(Circle().stroke(Color.white, lineWidth: 6 * scale)))
+                    .rotationEffect(.degrees(sin(engine.elapsed * 4) * 6))
+                VStack(alignment: .leading, spacing: 2 * scale) {
+                    if engine.isParty {
+                        Text("PARTY · GAME \(engine.partyIndex + 1) OF \(engine.partyQueue.count)")
+                            .font(Theme.font(18 * scale, .black)).foregroundStyle(Theme.coral)
+                    }
+                    Text(kind.title).font(Theme.font(48 * scale, .black)).foregroundStyle(Theme.navy)
+                        .lineLimit(1).minimumScaleFactor(0.6)
+                    if kind == .boxDodge && !engine.isParty {
+                        Text("Stage \(engine.stage.number): \(engine.stage.title)").font(Theme.font(22 * scale, .heavy)).foregroundStyle(Theme.navy.opacity(0.7))
+                    }
+                }
+            }
+            Text("HOW TO PLAY").font(Theme.font(18 * scale, .black)).foregroundStyle(Theme.navy.opacity(0.5))
+            step(1, kind.howTo, icon: "figure.wave")
+            step(2, kind.scoring, icon: "star.fill")
+            step(3, "Hands on head pauses · T-pose skips", icon: "hand.raised.fill")
+        }
+        .padding(28 * scale)
+        .frame(maxWidth: 640 * scale, alignment: .leading)
+        .partyCard(radius: 34 * scale, scale: scale)
+        .overlay(alignment: .topTrailing) {
+            Snappy(size: 110 * scale, mood: .happy, time: engine.clock)
+                .offset(x: 30 * scale, y: -60 * scale)
+        }
+    }
+
+    private func step(_ n: Int, _ text: String, icon: String) -> some View {
+        HStack(alignment: .top, spacing: 12 * scale) {
+            Text("\(n)")
+                .font(Theme.font(22 * scale, .black)).foregroundStyle(.white)
+                .frame(width: 38 * scale, height: 38 * scale)
+                .background(Circle().fill(kind.colors.first ?? Theme.coral))
+            Text(text)
+                .font(Theme.font(24 * scale, .heavy)).foregroundStyle(Theme.navy)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var readyPanel: some View {
+        let left = max(0, Int(ceil(engine.phaseDuration - engine.elapsed)))
+        return VStack(spacing: 16 * scale) {
+            PillBanner(text: "Ready?", size: 46 * scale, fill: Theme.sky)
+            Text("Raise both hands!").font(Theme.font(24 * scale, .heavy)).foregroundStyle(.white).outlined(Theme.navy.opacity(0.5))
+            let cols = Array(repeating: GridItem(.fixed(150 * scale), spacing: 14 * scale), count: 2)
+            LazyVGrid(columns: cols, spacing: 14 * scale) {
+                ForEach(engine.activePlayers) { p in
+                    let ready = engine.introReady.contains(p.id)
+                    VStack(spacing: 6 * scale) {
+                        AvatarView(player: p, size: 76 * scale)
+                            .overlay(alignment: .bottomTrailing) {
+                                if ready {
+                                    Image(systemName: "checkmark.circle.fill").font(.system(size: 30 * scale))
+                                        .foregroundStyle(.white, Theme.mint).transition(.scale)
+                                }
+                            }
+                        Text(ready ? "READY!" : p.name)
+                            .font(Theme.font(20 * scale, .black)).lineLimit(1).minimumScaleFactor(0.6)
+                            .foregroundStyle(ready ? Theme.mint : Theme.navy)
+                    }
+                    .padding(10 * scale)
+                    .frame(width: 150 * scale)
+                    .partyCard(p.color, radius: 22 * scale, scale: scale * 0.7)
+                    .scaleEffect(ready ? 1.06 : 1)
+                    .animation(Theme.bounce, value: ready)
+                }
+            }
+            Text("Starting in \(left)…").font(Theme.font(20 * scale, .heavy)).foregroundStyle(.white).outlined(Theme.navy.opacity(0.5))
+        }
+    }
+}

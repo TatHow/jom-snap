@@ -70,6 +70,12 @@ final class SoundFX {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { self.play(self.tone(from: 1320, to: 1320, duration: 0.25, volume: 0.25)) }
     }
 
+    /// Rhythm Dodge: a kick drum on every beat, a higher click on the first of each bar.
+    func beat(accent: Bool) {
+        play(tone(from: 150, to: 45, duration: 0.14, volume: 0.45))
+        if accent { play(tone(from: 1800, to: 1800, duration: 0.04, volume: 0.15, wave: .square)) }
+    }
+
     func say(_ text: String, malay: Bool = false) {
         let u = AVSpeechUtterance(string: text)
         u.voice = (malay ? AVSpeechSynthesisVoice(language: "ms-MY") : nil) ?? AVSpeechSynthesisVoice(language: "en-GB")

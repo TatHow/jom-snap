@@ -8,6 +8,8 @@ struct ShapesLayer: View {
     let time: Double
     var frozen = false
 
+    private var portrait: Bool { size.height > size.width }
+
     var body: some View {
         ZStack(alignment: .topLeading) {
             ForEach(Array(items.enumerated()), id: \.offset) { _, item in
@@ -26,9 +28,11 @@ struct ShapesLayer: View {
                         .position(x: size.width / 2, y: size.height * 0.32)
                 case let .facePrompt(raw, live):
                     FacePromptCard(goal: FaceGoal(rawValue: raw) ?? .bigO, scale: scale * (live ? 0.7 : 1.15), time: time)
-                        .position(x: live ? size.width * 0.86 : size.width / 2,
-                                  y: live ? size.height * 0.3 : size.height * 0.45)
+                        .position(x: live ? (portrait ? size.width / 2 : size.width * 0.86) : size.width / 2,
+                                  y: live ? size.height * (portrait ? 0.2 : 0.3) : size.height * 0.45)
                         .animation(.spring(response: 0.5, dampingFraction: 0.7), value: live)
+                default:
+                    ModeShape(item: item, size: size, scale: scale, time: time, frozen: frozen)
                 }
             }
         }

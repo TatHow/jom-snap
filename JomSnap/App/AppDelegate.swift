@@ -20,14 +20,40 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     }
 
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
-        .landscape
+        OrientationLock.mask
+    }
+}
+
+/// TV mode is always landscape. Tabletop mode (the game on the phone's own screen, e.g. iPhone Duo's front
+/// screen with the back cameras) can also be played upright, following the setting.
+enum OrientationLock {
+    static var mask: UIInterfaceOrientationMask {
+        let s = GameEngine.shared.settings
+        guard s.tabletop else { return .landscape }
+        switch s.tabletopOrientation {
+        case .auto: return .allButUpsideDown
+        case .portrait: return .portrait
+        case .landscape: return .landscape
+        }
+    }
+
+    /// Re-applies the mask after tabletop mode or the setting changes, rotating the screen if needed.
+    static func refresh() {
+        let mask = self.mask
+        for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+            where scene.session.role == .windowApplication {
+            scene.windows.first?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+            if mask != .allButUpsideDown {
+                scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
+            }
+        }
     }
 }
 
 final class FullScreenHostingController<Content: View>: UIHostingController<Content> {
     override var prefersStatusBarHidden: Bool { true }
     override var prefersHomeIndicatorAutoHidden: Bool { true }
-    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .landscape }
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { OrientationLock.mask }
 }
 
 /// The phone: the game itself, or host controls while the TV shows the game.

@@ -1,78 +1,168 @@
 import SwiftUI
 
 enum ModeKind: String, CaseIterable, Identifiable {
-    case boxDodge, statueTag, funnyFaces
+    case boxDodge, holeInWall, statueTag, funnyFaces
+    case laserGrid, mirrorMe, paintSplat, hotPotato, rubberBand
+    case teamShape, rhythmDodge, bossBattle
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .boxDodge: return "Dodge & Grab"
+        case .holeInWall: return "Hole in the Wall"
         case .statueTag: return "Statue Tag"
         case .funnyFaces: return "Funny Faces"
+        case .laserGrid: return "Laser Grid"
+        case .mirrorMe: return "Mirror Me"
+        case .paintSplat: return "Paint Splat"
+        case .hotPotato: return "Hot Potato"
+        case .rubberBand: return "Rubber Band Jump"
+        case .teamShape: return "Team Shape"
+        case .rhythmDodge: return "Rhythm Dodge"
+        case .bossBattle: return "Boss Battle"
         }
     }
 
     var howTo: String {
         switch self {
         case .boxDodge: return "Dodge the box buddies, grab the stars!"
+        case .holeInWall: return "A wall is coming! Make your body fit the hole."
         case .statueTag: return "Dance on green. FREEZE on red!"
         case .funnyFaces: return "Copy the silly face before the snap!"
+        case .laserGrid: return "Duck and weave between the lasers. The snap can come any time!"
+        case .mirrorMe: return "One player strikes a pose. Everyone else copies it!"
+        case .paintSplat: return "Pop the blobs in your team's color. Stay away from the others!"
+        case .hotPotato: return "The bomb hops onto heads. Don't be under it when it blows!"
+        case .rubberBand: return "Jump over the low band, duck under the high one!"
+        case .teamShape: return "Work together to fill the shape with your bodies!"
+        case .rhythmDodge: return "Blocks slam down on the beat. Dodge every one!"
+        case .bossBattle: return "Punch the boss's weak spots, dodge its slams!"
         }
     }
 
     var scoring: String {
         switch self {
         case .boxDodge: return "Bonk −1 to −3 · Star +3 · Clean round +5"
+        case .holeInWall: return "+1 per body part in the hole · Perfect fit +5"
         case .statueTag: return "Freeze +3 · Dance on green +1"
         case .funnyFaces: return "Match +5 · Nice try +1"
+        case .laserGrid: return "Zapped −1 to −3 · Clean round +5"
+        case .mirrorMe: return "Up to +6 for a close copy · Leader +1 per good copy"
+        case .paintSplat: return "Your color +2 · Wrong color −1"
+        case .hotPotato: return "Safe +2 · Boom −3"
+        case .rubberBand: return "Cleared +3 · Caught −2"
+        case .teamShape: return "Up to +10 each for filling the shape"
+        case .rhythmDodge: return "+1 per clean beat · Full combo +5"
+        case .bossBattle: return "Weak spot +2 · Slammed −1 to −3 · Boss down +5"
         }
     }
 
     var symbol: String {
         switch self {
         case .boxDodge: return "star.fill"
+        case .holeInWall: return "rectangle.portrait.inset.filled"
         case .statueTag: return "light.beacon.max.fill"
         case .funnyFaces: return "face.smiling.inverse"
+        case .laserGrid: return "line.3.crossed.swirl.circle.fill"
+        case .mirrorMe: return "figure.2.arms.open"
+        case .paintSplat: return "paintpalette.fill"
+        case .hotPotato: return "flame.fill"
+        case .rubberBand: return "figure.jumprope"
+        case .teamShape: return "person.3.fill"
+        case .rhythmDodge: return "music.note"
+        case .bossBattle: return "bolt.shield.fill"
         }
     }
 
     var colors: [Color] {
+        func c(_ r: Double, _ g: Double, _ b: Double) -> Color { Color(red: r, green: g, blue: b) }
         switch self {
-        case .boxDodge: return [Color(red: 1.0, green: 0.36, blue: 0.48), Color(red: 1.0, green: 0.6, blue: 0.15)]
-        case .statueTag: return [Color(red: 0.1, green: 0.85, blue: 0.75), Color(red: 0.2, green: 0.45, blue: 1.0)]
-        case .funnyFaces: return [Color(red: 1.0, green: 0.78, blue: 0.1), Color(red: 0.75, green: 0.3, blue: 1.0)]
+        case .boxDodge: return [c(1.0, 0.36, 0.48), c(1.0, 0.6, 0.15)]
+        case .holeInWall: return [c(0.95, 0.5, 0.3), c(0.7, 0.28, 0.2)]
+        case .statueTag: return [c(0.1, 0.85, 0.75), c(0.2, 0.45, 1.0)]
+        case .funnyFaces: return [c(1.0, 0.78, 0.1), c(0.75, 0.3, 1.0)]
+        case .laserGrid: return [c(1.0, 0.2, 0.45), c(0.35, 0.1, 0.6)]
+        case .mirrorMe: return [c(0.4, 0.8, 1.0), c(0.55, 0.35, 1.0)]
+        case .paintSplat: return [c(1.0, 0.4, 0.75), c(0.2, 0.7, 1.0)]
+        case .hotPotato: return [c(1.0, 0.65, 0.1), c(0.95, 0.25, 0.2)]
+        case .rubberBand: return [c(0.5, 0.95, 0.3), c(0.1, 0.65, 0.5)]
+        case .teamShape: return [c(0.3, 0.9, 0.85), c(0.2, 0.5, 0.95)]
+        case .rhythmDodge: return [c(0.85, 0.35, 1.0), c(1.0, 0.35, 0.6)]
+        case .bossBattle: return [c(0.45, 0.3, 0.85), c(0.15, 0.1, 0.35)]
+        }
+    }
+
+    /// Fewest players the mode needs to be fun. Below this it still runs, with a computer stand-in where needed.
+    var minPlayers: Int {
+        switch self {
+        case .mirrorMe, .paintSplat: return 2
+        default: return 1
         }
     }
 
     func make() -> GameMode {
         switch self {
         case .boxDodge: return BoxDodgeMode()
+        case .holeInWall: return HoleInWallMode()
         case .statueTag: return StatueTagMode()
         case .funnyFaces: return FunnyFacesMode()
+        case .laserGrid: return LaserGridMode()
+        case .mirrorMe: return MirrorMeMode()
+        case .paintSplat: return PaintSplatMode()
+        case .hotPotato: return HotPotatoMode()
+        case .rubberBand: return RubberBandMode()
+        case .teamShape: return TeamShapeMode()
+        case .rhythmDodge: return RhythmDodgeMode()
+        case .bossBattle: return BossBattleMode()
         }
     }
 }
 
-/// Where menu tiles sit, in normalized screen coordinates. Up to 4 in a row; more go in rows of 5.
+/// One tile on the game menu.
+enum MenuTile: Hashable {
+    case mode(ModeKind)
+    case party
+    /// Goes to another page of games.
+    case page(Int)
+}
+
+/// The game menu in pages of up to 6 tiles, so each tile stays big enough to point at.
+enum MenuPages {
+    static let pages: [[MenuTile]] = [
+        [.mode(.boxDodge), .mode(.holeInWall), .mode(.statueTag), .mode(.funnyFaces), .party, .page(1)],
+        [.mode(.laserGrid), .mode(.mirrorMe), .mode(.paintSplat), .mode(.hotPotato), .mode(.rubberBand), .page(2)],
+        [.mode(.teamShape), .mode(.rhythmDodge), .mode(.bossBattle), .page(0)],
+    ]
+
+    static func tiles(_ page: Int) -> [MenuTile] { pages[max(0, min(pages.count - 1, page))] }
+}
+
+/// Where menu tiles sit, in normalized screen coordinates.
+/// Up to 6 tiles: 3 × 2 (landscape) or 2 × 3 (portrait). More (the 10 stages): 5 × 2 or 2 × 5.
 enum MenuLayout {
-    static func rect(_ i: Int, count: Int = ModeKind.allCases.count) -> CGRect {
-        if count <= 4 {
-            let margin: CGFloat = count > 2 ? 0.04 : 0.06, gap: CGFloat = count > 2 ? 0.025 : 0.04
-            let w = (1 - 2 * margin - gap * CGFloat(count - 1)) / CGFloat(count)
-            return CGRect(x: margin + CGFloat(i) * (w + gap), y: 0.28, width: w, height: 0.58)
+    static func rect(_ i: Int, count: Int, portrait: Bool = false) -> CGRect {
+        let cols: Int, rows: Int
+        if count <= 6 {
+            cols = portrait ? 2 : 3
+            rows = portrait ? 3 : 2
+        } else {
+            cols = portrait ? 2 : 5
+            rows = portrait ? 5 : 2
         }
-        let cols = 5, margin: CGFloat = 0.04, gap: CGFloat = 0.02
-        let w = (1 - 2 * margin - gap * CGFloat(cols - 1)) / CGFloat(cols)
-        let h: CGFloat = 0.345
+        let top: CGFloat = portrait ? 0.2 : 0.24, bottom: CGFloat = portrait ? 0.95 : 0.95
+        let margin: CGFloat = 0.04, gapX: CGFloat = portrait ? 0.04 : 0.025, gapY: CGFloat = portrait ? 0.02 : 0.035
+        let w = (1 - 2 * margin - gapX * CGFloat(cols - 1)) / CGFloat(cols)
+        let h = (bottom - top - gapY * CGFloat(rows - 1)) / CGFloat(rows)
         let row = i / cols, col = i % cols
-        return CGRect(x: margin + CGFloat(col) * (w + gap), y: 0.235 + CGFloat(row) * (h + 0.03), width: w, height: h)
+        return CGRect(x: margin + CGFloat(col) * (w + gapX), y: top + CGFloat(row) * (h + gapY), width: w, height: h)
     }
 
-    static func tileIndex(at p: CGPoint, count: Int = ModeKind.allCases.count) -> Int? {
-        (0..<count).first { rect($0, count: count).contains(p) }
+    static func tileIndex(at p: CGPoint, count: Int, portrait: Bool = false) -> Int? {
+        (0..<count).first { rect($0, count: count, portrait: portrait).contains(p) }
     }
 }
+
 
 enum RoundPhase {
     case telegraph, live, frozen
@@ -84,8 +174,32 @@ struct RoundContext {
     let players: [Player]
     let settings: GameSettings
     var stage: BoxStage = .jellyPark
+    /// Width / height of the camera image: about 1.78 in landscape, 0.56 in portrait.
+    var aspect: CGFloat = 16.0 / 9.0
 
     var poses: [Pose] { players.compactMap(\.pose) }
+
+    /// Tabletop or small-room play: only head, torso and arms are scored.
+    var upperBody: Bool { settings.upperBodyOnly || settings.tabletop }
+
+    /// Size correction for shapes designed on a 16:9 landscape frame, so they keep their on-screen size
+    /// in portrait. Multiply normalized widths by `wf` and heights by `hf`.
+    var wf: CGFloat { sqrt((16.0 / 9.0) / max(0.2, aspect)) }
+    var hf: CGFloat { sqrt(max(0.2, aspect) / (16.0 / 9.0)) }
+
+    /// Rough body size in camera-height units (shoulder width × 4.2), for sizing shapes to the players.
+    var unit: CGFloat {
+        let ws = poses.compactMap { p -> CGFloat? in
+            guard let l = p[.leftShoulder], let r = p[.rightShoulder] else { return nil }
+            return hypot((l.x - r.x) * aspect, l.y - r.y)
+        }
+        let fallback: CGFloat = (settings.tabletop ? 0.9 : 0.6) * hf
+        guard !ws.isEmpty else { return fallback }
+        return clamp(ws.reduce(0, +) / CGFloat(ws.count) * 4.2, 0.25, 1.6)
+    }
+
+    /// Converts a horizontal distance in camera-height units to a normalized x distance.
+    func dx(_ hu: CGFloat) -> CGFloat { hu / max(0.2, aspect) }
 
     var avgHeight: CGFloat {
         let hs = poses.map(\.height)
@@ -120,9 +234,12 @@ protocol GameMode: AnyObject {
     func items(phase: RoundPhase, progress: Double) -> [DrawItem]
     func judge(poses: [Int: Pose], outlines: [Int: [CGPoint]], players: [Player], settings: GameSettings) -> [Int: RoundResult]
     func banner(phase: RoundPhase) -> String
+    /// True when the snapshot time is a surprise (no countdown on screen).
+    var hidesCountdown: Bool { get }
 }
 
 extension GameMode {
+    var hidesCountdown: Bool { false }
     var needsOutlines: Bool { false }
     var needsFaces: Bool { false }
     func setFaces(_ faces: [Int: VisionJobs.FaceReading]) {}
@@ -218,9 +335,10 @@ final class BoxDodgeMode: GameMode {
         let table = ctx.settings.tabletop
         tabletop = table
         let top: CGFloat, bottom: CGFloat
+        let wf = ctx.wf, hf = ctx.hf
         if table {
-            top = clamp(headY - 0.3, 0.03, 0.4)
-            bottom = clamp(headY + 0.38, top + 0.4, 0.98)
+            top = clamp(headY - 0.3 * hf, 0.03, 0.4)
+            bottom = clamp(headY + 0.38 * hf, top + 0.4 * hf, 0.98)
         } else {
             top = clamp(headY - h * 0.1, 0.04, 0.6)
             bottom = clamp(ctx.settings.upperBodyOnly ? headY + h * 0.55 : footY + 0.02, top + 0.25, 0.98)
@@ -232,7 +350,7 @@ final class BoxDodgeMode: GameMode {
         var placed: [CGRect] = []
         boxes = []
         for i in 0..<stage.boxCount(round: r) {
-            let w = CGFloat.random(in: 0.09...0.13) * grow, hh = CGFloat.random(in: 0.13...0.19) * grow
+            let w = CGFloat.random(in: 0.09...0.13) * grow * wf, hh = CGFloat.random(in: 0.13...0.19) * grow * hf
             var rect = CGRect(x: 0.5, y: top, width: w, height: hh)
             for _ in 0..<12 {
                 rect.origin = CGPoint(x: CGFloat.random(in: 0.03...(0.97 - w)), y: CGFloat.random(in: top...max(top, bottom - hh)))
@@ -250,14 +368,14 @@ final class BoxDodgeMode: GameMode {
             let ps = ctx.poses
             for i in 0..<stage.goodies {
                 let anchor = ps.isEmpty ? nil : ps[i % ps.count]
-                let ph = table ? 0.55 : (anchor?.height ?? h)
+                let ph = table ? 0.55 * hf : (anchor?.height ?? h)
                 let cx = (table ? anchor?.head?.x : nil) ?? anchor?.center.x ?? CGFloat.random(in: 0.2...0.8)
                 let cy = table ? clamp((anchor?.head?.y ?? headY) + 0.1, top + 0.1, bottom - 0.1) : (anchor?.center.y ?? (top + bottom) / 2)
                 var c = CGPoint.zero
                 for _ in 0..<10 {
                     let a = CGFloat.random(in: 0...(2 * .pi))
                     let d = ph * CGFloat.random(in: 0.25...0.42)
-                    c = CGPoint(x: clamp(cx + cos(a) * d, 0.06, 0.94), y: clamp(cy - abs(sin(a)) * d * 1.1, top + 0.03, bottom - 0.05))
+                    c = CGPoint(x: clamp(cx + cos(a) * d * wf * wf, 0.06, 0.94), y: clamp(cy - abs(sin(a)) * d * 1.1, top + 0.03, bottom - 0.05))
                     if !placed.contains(where: { $0.insetBy(dx: -0.04, dy: -0.04).contains(c) }) { break }
                 }
                 let drift = stage.driftingStars ? CGFloat.random(in: 0.015...0.03) * (Bool.random() ? 1 : -1) : 0

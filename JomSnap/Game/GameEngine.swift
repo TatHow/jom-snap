@@ -44,6 +44,8 @@ final class GameEngine: ObservableObject {
     @Published private(set) var round = 0
     @Published private(set) var totalRounds = 6
     @Published private(set) var readyDeadline: Double?
+    /// Players who raised both hands on the how-to-play screen.
+    @Published private(set) var introReady: Set<Int> = []
     /// Like a console dock: AirPlay on = TV mode (full body), AirPlay off = tabletop mode on the phone's screen.
     @Published var tvConnected = false {
         didSet { if oldValue != tvConnected { setTabletop(!tvConnected) } }
@@ -51,6 +53,7 @@ final class GameEngine: ObservableObject {
     @Published var settings: GameSettings {
         didSet {
             settings.save()
+            if oldValue.tabletopOrientation != settings.tabletopOrientation { DispatchQueue.main.async { OrientationLock.refresh() } }
             if (oldValue.camera != settings.camera || oldValue.mirrorView != settings.mirrorView || oldValue.cameraRotation != settings.cameraRotation), cameraStarted { camera.start(settings.camera, mirror: settings.mirrorView, rotation: settings.cameraRotation) }
         }
     }
@@ -80,7 +83,7 @@ final class GameEngine: ObservableObject {
 
     var phaseDuration: Double {
         switch phase {
-        case .modeIntro: return 3.0
+        case .modeIntro: return 9.0
         case .telegraph: return mode.telegraphDuration
         case .live: return mode.liveDuration
         case .reveal: return 3.5
@@ -191,7 +194,13 @@ final class GameEngine: ObservableObject {
         case .setup:
             updateSetup(now)
         case .modeIntro:
-            if elapsed >= phaseDuration { startRound() }
+            // How-to-play screen: everyone raises both hands when ready, or it starts by itself.
+            for p in activePlayers where !introReady.contains(p.id) && fired(.handsUp, p, hold: 0.6) {
+                introReady.insert(p.id)
+                SoundFX.shared.good()
+            }
+            let allReady = !activePlayers.isEmpty && activePlayers.allSatisfy { introReady.contains($0.id) }
+            if (allReady && elapsed >= 1.5) || elapsed >= phaseDuration { startRound() }
         case .telegraph:
             mode.tick(phase: .telegraph, elapsed: elapsed, players: activePlayers)
             items = mode.items(phase: .telegraph, progress: progress)
@@ -316,12 +325,7 @@ final class GameEngine: ObservableObject {
             let finds = VisionJobs.captureFaces(image: image, poses: poses)
             DispatchQueue.main.async {
                 self.faceBusy = false
-                for f in finds {
-                    if let i = self.players.firstIndex(where: { $0.id == f.playerID }), f.quality > self.players[i].avatarQuality {
-                        self.players[i].avatar = f.avatar
-                        self.players[i].avatarQuality = f.quality
-                    }
-                }
+                self.apply(finds, bonus: 0)
             }
         }
     }
@@ -362,15 +366,115 @@ final class GameEngine: ObservableObject {
                 let finds = VisionJobs.captureFaces(image: image, poses: mapped)
                 DispatchQueue.main.async {
                     self.photoBusy = false
-                    for f in finds {
-                        // Photo portraits always beat video-frame ones.
-                        let q = f.quality + 1
-                        if let i = self.players.firstIndex(where: { $0.id == f.playerID }), q > self.players[i].avatarQuality {
-                            self.players[i].avatar = f.avatar
-                            self.players[i].avatarQuality = q
-                        }
+                    // Photo portraits always beat video-frame ones.
+                    self.apply(finds, bonus: 1)
+                }
+            }
+        }
+    }
+
+    // MARK: - Profiles and face recognition
+
+    /// Latest face print of each player without a profile, so a guest can be saved as a profile later.
+    private(set) var guestPrints: [Int: [Data]] = [:]
+    private var verifying = false
+
+    /// Applies faces found in a frame: recognizes saved profiles, otherwise keeps the sharpest guest portrait.
+    private func apply(_ finds: [VisionJobs.FaceFind], bonus: Float) {
+        let store = ProfileStore.shared
+        for f in finds {
+            guard let i = players.firstIndex(where: { $0.id == f.playerID }) else { continue }
+            if players[i].profileID == nil, let print = f.print {
+                let taken = Set(players.compactMap(\.profileID))
+                if let m = store.match(print: print, excluding: taken) {
+                    assign(m.profile, to: i)
+                    if m.distance < ProfileStore.matchThreshold * 0.75 { store.learn(m.profile.id, print: print) }
+                    continue
+                }
+                var list = guestPrints[f.playerID] ?? []
+                list.append(print)
+                guestPrints[f.playerID] = Array(list.suffix(4))
+            }
+            let q = f.quality + bonus
+            if players[i].profileID == nil, q > players[i].avatarQuality {
+                players[i].avatar = f.avatar
+                players[i].avatarQuality = q
+            }
+        }
+    }
+
+    private func assign(_ profile: Profile, to i: Int) {
+        players[i].profileID = profile.id
+        players[i].profileName = profile.name
+        if let img = profile.image { players[i].avatar = img }
+        players[i].avatarQuality = 100
+        guestPrints[players[i].id] = nil
+        showToast("Hi, \(profile.name)!")
+        SoundFX.shared.good()
+        if settings.announcer { SoundFX.shared.say("Hi, \(profile.name)!") }
+    }
+
+    /// Between rounds: checks faces again, so people who swapped places or walked out and back in keep their score.
+    private func verifyIdentities() {
+        guard !verifying, !ProfileStore.shared.profiles.isEmpty, let image = liveFrame else { return }
+        var poses: [Int: Pose] = [:]
+        for p in activePlayers { if let pose = p.pose { poses[p.id] = pose } }
+        guard !poses.isEmpty else { return }
+        verifying = true
+        faceQueue.async {
+            let finds = VisionJobs.captureFaces(image: image, poses: poses)
+            DispatchQueue.main.async {
+                self.verifying = false
+                let store = ProfileStore.shared
+                for f in finds {
+                    guard let print = f.print, let m = store.match(print: print),
+                          let i = self.players.firstIndex(where: { $0.id == f.playerID }),
+                          self.players[i].profileID != m.profile.id else { continue }
+                    if let j = self.players.firstIndex(where: { $0.profileID == m.profile.id }) {
+                        // The trackers mixed two people up: swap what each player slot follows.
+                        self.tracker.swap(self.players[i].id, self.players[j].id)
+                        self.showToast("Got it: \(m.profile.name) is back on track!")
+                    } else if self.players[i].profileID == nil {
+                        self.assign(m.profile, to: i)
                     }
                 }
+            }
+        }
+    }
+
+    /// Profile creation: takes a full-resolution photo with the game camera and finds the face in it.
+    func captureProfileShot(_ done: @escaping (VisionJobs.ProfileShot?, Data?) -> Void) {
+        let frame = liveFrame
+        camera.capturePhoto { [weak self] image in
+            guard let self else { return }
+            self.faceQueue.async {
+                let shot = image.flatMap { VisionJobs.profileShot(image: $0) }
+                // A second print from the video frame helps recognition under game conditions.
+                let extra = frame.flatMap { VisionJobs.profileShot(image: $0) }?.print
+                DispatchQueue.main.async { done(shot, extra) }
+            }
+        }
+    }
+
+    /// Saves a guest from this session as a profile, using their portrait and face prints.
+    func saveGuest(_ playerID: Int, name: String) {
+        guard let i = players.firstIndex(where: { $0.id == playerID }), let avatar = players[i].avatar else { return }
+        let profile = ProfileStore.shared.add(name: name, photo: avatar, prints: guestPrints[playerID] ?? [])
+        players[i].profileID = profile.id
+        players[i].profileName = profile.name
+        guestPrints[playerID] = nil
+    }
+
+    /// Updates names after a profile is renamed in settings.
+    func refreshProfileNames() {
+        let byID = Dictionary(uniqueKeysWithValues: ProfileStore.shared.profiles.map { ($0.id, $0) })
+        for i in players.indices {
+            guard let pid = players[i].profileID else { continue }
+            if let p = byID[pid] {
+                players[i].profileName = p.name
+            } else {
+                players[i].profileID = nil
+                players[i].profileName = nil
             }
         }
     }
@@ -396,6 +500,10 @@ final class GameEngine: ObservableObject {
     @Published private(set) var menuOwner: Int?
     /// Game picker, or the stage picker for Box Dodge.
     @Published private(set) var showingStages = false
+    /// Which page of the game menu is showing (see MenuPages).
+    @Published private(set) var menuPage = 0
+    /// The game screen is taller than it is wide (tabletop mode held upright). Set by the game view.
+    @Published var portraitLayout = false
     @Published private(set) var stage: BoxStage = .jellyPark
     private var menuHoverStart: Double = 0
     private var ownerActiveAt: Double = 0
@@ -411,6 +519,7 @@ final class GameEngine: ObservableObject {
         menuHoverProgress = 0
         smoothCursor = nil
         showingStages = false
+        menuPage = 0
         banner = "Pick a game!"
         enter(.menu)
     }
@@ -434,16 +543,29 @@ final class GameEngine: ObservableObject {
         startMatch(.boxDodge)
     }
 
-    private var menuCount: Int { showingStages ? BoxStage.allCases.count : ModeKind.allCases.count }
+    private var menuCount: Int { showingStages ? BoxStage.allCases.count : MenuPages.tiles(menuPage).count }
 
     private func pickTile(_ idx: Int) {
         SoundFX.shared.good()
         if showingStages {
             pick(stage: BoxStage.allCases[idx])
-        } else if ModeKind.allCases[idx] == .boxDodge {
-            openStages()
-        } else {
-            startMatch(ModeKind.allCases[idx])
+            return
+        }
+        let tiles = MenuPages.tiles(menuPage)
+        guard idx < tiles.count else { return }
+        choose(tiles[idx])
+    }
+
+    /// Picks a menu tile (by gesture or tap).
+    func choose(_ tile: MenuTile) {
+        switch tile {
+        case .mode(.boxDodge): openStages()
+        case let .mode(kind): startMatch(kind)
+        case .party: startParty()
+        case let .page(n):
+            menuPage = n
+            menuHover = nil
+            menuHoverProgress = 0
         }
     }
 
@@ -474,7 +596,7 @@ final class GameEngine: ObservableObject {
         let c = CGPoint(x: prev.x + (target.x - prev.x) * 0.3, y: prev.y + (target.y - prev.y) * 0.3)
         smoothCursor = c
         menuCursor = c
-        let idx = MenuLayout.tileIndex(at: c, count: menuCount)
+        let idx = MenuLayout.tileIndex(at: c, count: menuCount, portrait: portraitLayout)
         if idx != menuHover {
             menuHover = idx
             menuHoverStart = now
@@ -493,6 +615,7 @@ final class GameEngine: ObservableObject {
         lastPhotoAt = 0
         tracker.reset()
         players = []
+        guestPrints = [:]
         snapshots = []
         snapshot = nil
         items = []
@@ -505,9 +628,36 @@ final class GameEngine: ObservableObject {
 
     private(set) var lastKind: ModeKind = .boxDodge
 
-    var modeTitle: String { mode.kind == .boxDodge ? "\(mode.kind.title): \(stage.title)" : mode.kind.title }
+    // Party mode: 3 random games in one match with one running scoreboard.
+    @Published private(set) var isParty = false
+    @Published private(set) var partyQueue: [ModeKind] = []
+    @Published private(set) var partyIndex = 0
+    private var partyRoundsEach = 2
+    private var lastWasParty = false
 
-    func startMatch(_ kind: ModeKind? = nil) {
+    var modeTitle: String {
+        let base = mode.kind == .boxDodge ? "\(mode.kind.title): \(stage.title)" : mode.kind.title
+        return isParty ? "Party \(partyIndex + 1)/\(partyQueue.count) · \(base)" : base
+    }
+
+    func startParty() {
+        let n = activePlayers.count
+        let pool = ModeKind.allCases.filter { $0.minPlayers <= max(1, n) }
+        partyQueue = Array(pool.shuffled().prefix(3))
+        partyIndex = 0
+        partyRoundsEach = max(2, settings.roundsPerMatch / 3)
+        lastWasParty = true
+        startMatch(partyQueue[0], party: true)
+        totalRounds = partyRoundsEach * partyQueue.count
+    }
+
+    func startMatch(_ kind: ModeKind? = nil, party: Bool = false) {
+        if kind == nil && lastWasParty && !party {
+            startParty()
+            return
+        }
+        isParty = party
+        if !party { lastWasParty = false }
         if let kind { lastKind = kind }
         for i in players.indices {
             players[i].score = 0
@@ -522,13 +672,16 @@ final class GameEngine: ObservableObject {
         mode = lastKind.make()
         items = []
         banner = mode.kind.title
+        introReady = []
         enter(.modeIntro)
         if settings.announcer { SoundFX.shared.say("\(mode.kind.title)! Get ready!") }
     }
 
     private func startRound() {
         snapshot = nil
-        let ctx = RoundContext(round: round, roundsInMode: totalRounds, players: activePlayers, settings: settings, stage: stage)
+        let inMode = isParty ? round % partyRoundsEach : round
+        let ctx = RoundContext(round: inMode, roundsInMode: isParty ? partyRoundsEach : totalRounds, players: activePlayers,
+                               settings: settings, stage: stage, aspect: frameAspect)
         mode.startRound(ctx)
         items = mode.items(phase: .telegraph, progress: 0)
         banner = mode.banner(phase: .telegraph)
@@ -610,6 +763,7 @@ final class GameEngine: ObservableObject {
     }
 
     private func showScoreboard() {
+        verifyIdentities()
         scoreboardOrder = players.sorted { ($0.score - $0.lastDelta) > ($1.score - $1.lastDelta) }.map(\.id)
         enter(.scoreboard)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
@@ -623,6 +777,16 @@ final class GameEngine: ObservableObject {
         round += 1
         if round >= totalRounds {
             endMatch()
+        } else if isParty && round % partyRoundsEach == 0 && partyIndex + 1 < partyQueue.count {
+            // Next party game.
+            partyIndex += 1
+            mode = partyQueue[partyIndex].make()
+            items = []
+            snapshot = nil
+            banner = mode.kind.title
+            introReady = []
+        enter(.modeIntro)
+            if settings.announcer { SoundFX.shared.say("Next up, \(mode.kind.title)!") }
         } else {
             startRound()
         }
@@ -650,7 +814,7 @@ final class GameEngine: ObservableObject {
 
     /// Both hands up on the results screen: next stage for Dodge & Grab, otherwise the game menu.
     func continueAfterResults() {
-        if mode.kind == .boxDodge, let next = nextStage {
+        if mode.kind == .boxDodge && !isParty, let next = nextStage {
             pick(stage: next)
         } else {
             openMenu()
@@ -662,7 +826,7 @@ final class GameEngine: ObservableObject {
         snapshot = nil
         isPaused = false
         scoreboardOrder = players.sorted { $0.score > $1.score }.map(\.id)
-        if mode.kind == .boxDodge {
+        if mode.kind == .boxDodge && !isParty {
             let stars = rateMatch()
             lastStars = stars
             if stars > (stageStars[stage.rawValue] ?? 0) {
@@ -728,6 +892,7 @@ final class GameEngine: ObservableObject {
             s.upperBodyOnly = false
         }
         settings = s
+        DispatchQueue.main.async { OrientationLock.refresh() }
     }
 
     func togglePause() { isPaused ? resume() : pause() }
