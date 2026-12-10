@@ -272,10 +272,13 @@ protocol GameMode: AnyObject {
     func banner(phase: RoundPhase) -> String
     /// True when the snapshot time is a surprise (no countdown on screen).
     var hidesCountdown: Bool { get }
+    /// Keep the middle of the screen clear while playing (see GameScreenView.quietLive).
+    var quietLiveHUD: Bool { get }
 }
 
 extension GameMode {
     var hidesCountdown: Bool { false }
+    var quietLiveHUD: Bool { false }
     var needsOutlines: Bool { false }
     var needsFaces: Bool { false }
     func setFaces(_ faces: [Int: VisionJobs.FaceReading]) {}
@@ -357,6 +360,7 @@ final class BoxDodgeMode: GameMode {
     private(set) var telegraphDuration = 2.6
     private(set) var liveDuration = 4.0
     var needsOutlines: Bool { true }
+    var quietLiveHUD: Bool { true }
     private(set) var stage: BoxStage = .jellyPark
 
     /// A box buddy. Still ones have no legs and keep their spot all round. Moving ones bounce around the play

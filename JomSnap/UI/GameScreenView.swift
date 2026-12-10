@@ -209,38 +209,8 @@ struct GameCanvas: View {
     @ViewBuilder private var hud: some View {
         if [Phase.telegraph, .live, .snapshot, .reveal].contains(engine.phase) {
             VStack(spacing: 0) {
-                topBarLayout {
-                    HStack(spacing: 10 * scale) {
-                        Image(systemName: engine.mode.kind.symbol)
-                            .font(.system(size: 22 * scale, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 42 * scale, height: 42 * scale)
-                            .background(Circle().fill(LinearGradient(colors: engine.mode.kind.colors, startPoint: .top, endPoint: .bottom)))
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text(engine.modeTitle).font(Theme.font(20 * scale, .black))
-                            Text("Round \(engine.round + 1) of \(engine.totalRounds)").font(Theme.font(15 * scale, .bold)).opacity(0.7)
-                        }
-                        .foregroundStyle(Theme.navy)
-                    }
-                    .padding(.leading, 6 * scale).padding(.trailing, 18 * scale).padding(.vertical, 6 * scale)
-                    .partyCard(radius: 30 * scale, scale: scale)
-                    if !portrait { Spacer() }
-                    HStack(spacing: 8 * scale) {
-                        ForEach(engine.players) { p in
-                            HStack(spacing: 6 * scale) {
-                                AvatarView(player: p, size: 40 * scale)
-                                Text("\(p.score)").font(Theme.font(24 * scale, .black)).foregroundStyle(Theme.navy)
-                                    .contentTransition(.numericText())
-                            }
-                            .padding(.leading, 4 * scale).padding(.trailing, 12 * scale).padding(.vertical, 4 * scale)
-                            .partyCard(p.color, radius: 26 * scale, scale: scale * 0.6)
-                            .opacity(p.isAway ? 0.45 : 1)
-                        }
-                    }
-                }
-                .padding(.horizontal, 28 * scale).padding(.top, 16 * scale)
-
-                if !engine.banner.isEmpty {
+                topBar
+                if !engine.banner.isEmpty && !(quietLive && engine.elapsed > 1.2) {
                     PillBanner(text: engine.banner, size: (engine.phase == .live ? 64 : 38) * scale,
                                fill: engine.phase == .live ? LinearGradient(colors: engine.mode.kind.colors, startPoint: .leading, endPoint: .trailing) : Theme.sky)
                         // Pulses up to full size and no further, and stays straight, so the text stays sharp.
@@ -250,9 +220,8 @@ struct GameCanvas: View {
                         .transition(.scale(scale: 0.3).combined(with: .opacity))
                 }
                 Spacer()
-                if engine.phase == .live && !engine.mode.hidesCountdown {
-                    let left = engine.phaseDuration - engine.elapsed
-                    CountdownBadge(number: max(0, Int(ceil(left))), size: 120 * scale, pulse: left - floor(left))
+                if engine.phase == .live && !engine.mode.hidesCountdown && !quietLive {
+                    liveCountdown(120 * scale)
                         .padding(.bottom, 24 * scale)
                 } else if engine.phase == .telegraph {
                     ChunkyBar(value: engine.progress, width: 460 * scale, height: 30 * scale)
@@ -260,6 +229,62 @@ struct GameCanvas: View {
                 }
             }
             .animation(Theme.bounce, value: engine.banner)
+        }
+    }
+
+    /// Dodge & Grab keeps the middle of the screen clear while playing: boxes and stars can be anywhere, and
+    /// the big banner or countdown in front of one hid it. Its banner goes once GO! is over, and the countdown
+    /// moves up into the top bar.
+    private var quietLive: Bool { engine.phase == .live && engine.mode.quietLiveHUD }
+
+    private func liveCountdown(_ size: CGFloat) -> some View {
+        let left = engine.phaseDuration - engine.elapsed
+        return CountdownBadge(number: max(0, Int(ceil(left))), size: size, pulse: left - floor(left))
+    }
+
+    private var topBar: some View {
+        topBarLayout {
+            modeCard
+            if !portrait { Spacer() }
+            if quietLive && !portrait {
+                liveCountdown(76 * scale)
+                Spacer()
+            }
+            scoreChips
+            if quietLive && portrait { liveCountdown(76 * scale) }
+        }
+        .padding(.horizontal, 28 * scale).padding(.top, 16 * scale)
+    }
+
+    private var modeCard: some View {
+        HStack(spacing: 10 * scale) {
+            Image(systemName: engine.mode.kind.symbol)
+                .font(.system(size: 22 * scale, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 42 * scale, height: 42 * scale)
+                .background(Circle().fill(LinearGradient(colors: engine.mode.kind.colors, startPoint: .top, endPoint: .bottom)))
+            VStack(alignment: .leading, spacing: 0) {
+                Text(engine.modeTitle).font(Theme.font(20 * scale, .black))
+                Text("Round \(engine.round + 1) of \(engine.totalRounds)").font(Theme.font(15 * scale, .bold)).opacity(0.7)
+            }
+            .foregroundStyle(Theme.navy)
+        }
+        .padding(.leading, 6 * scale).padding(.trailing, 18 * scale).padding(.vertical, 6 * scale)
+        .partyCard(radius: 30 * scale, scale: scale)
+    }
+
+    private var scoreChips: some View {
+        HStack(spacing: 8 * scale) {
+            ForEach(engine.players) { p in
+                HStack(spacing: 6 * scale) {
+                    AvatarView(player: p, size: 40 * scale)
+                    Text("\(p.score)").font(Theme.font(24 * scale, .black)).foregroundStyle(Theme.navy)
+                        .contentTransition(.numericText())
+                }
+                .padding(.leading, 4 * scale).padding(.trailing, 12 * scale).padding(.vertical, 4 * scale)
+                .partyCard(p.color, radius: 26 * scale, scale: scale * 0.6)
+                .opacity(p.isAway ? 0.45 : 1)
+            }
         }
     }
 

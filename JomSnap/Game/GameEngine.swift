@@ -1435,12 +1435,17 @@ extension GameEngine {
         RunLoop.main.add(t, forMode: .common)
     }
 
-    /// Jumps straight into a Dodge & Grab round on the Night Market stage, skipping the get-ready screen.
+    /// Jumps into a Dodge & Grab round on the Night Market stage after a short get-ready screen.
     private func demoDodge() {
         pick(stage: .nightMarket)
         guard phase == .modeIntro else { return }
         round = min(max(0, ScreenshotDemo.round), totalRounds - 1)
-        startRound()
+        // Not straight away: the first spoken line and the music starting can hold the main thread for a few
+        // seconds in the simulator, and the whole first round then went by unseen.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            guard let self, self.phase == .modeIntro else { return }
+            self.startRound()
+        }
     }
 
     /// Jumps to the end of a Funny Faces match with made-up scores.
