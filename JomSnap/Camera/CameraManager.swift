@@ -36,8 +36,11 @@ final class CameraManager: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
 
     /// -1 = follow the device; otherwise a fixed rotation in degrees.
     private var fixedRotation: CGFloat?
+    /// The rotation last applied, so the log only notes real changes.
+    private var appliedAngle: CGFloat = -1
 
     func start(_ choice: CameraChoice, mirror: Bool, rotation: Int) {
+        Diagnostics.log("Camera on: \(choice.rawValue), mirror \(mirror), rotation \(rotation < 0 ? "auto" : "\(rotation)")")
         sessionQueue.async {
             self.fixedRotation = rotation >= 0 ? CGFloat(rotation) : nil
             self.configure(choice: choice, mirror: mirror)
@@ -46,6 +49,7 @@ final class CameraManager: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
     }
 
     func stop() {
+        Diagnostics.log("Camera off")
         sessionQueue.async { if self.session.isRunning { self.session.stopRunning() } }
     }
 
@@ -71,11 +75,13 @@ final class CameraManager: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
               let newInput = try? AVCaptureDeviceInput(device: device),
               session.canAddInput(newInput) else {
             session.commitConfiguration()
+            Diagnostics.log("Camera could not be opened")
             return
         }
         session.addInput(newInput)
         input = newInput
         activeDevice = device
+        Diagnostics.log("Camera opened: \(Diagnostics.describe(device))")
         pressureObservation = device.observe(\.systemPressureState, options: [.initial, .new]) { [weak self] d, _ in
             self?.onPressure?(d.systemPressureState.level)
         }
@@ -139,6 +145,10 @@ final class CameraManager: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
 
     private func applyRotation(_ auto: CGFloat) {
         let angle = fixedRotation ?? auto
+        if angle != appliedAngle {
+            appliedAngle = angle
+            Diagnostics.log(String(format: "Camera picture turned to %.0f degrees", angle))
+        }
         if let pc = photoOutput.connection(with: .video), pc.isVideoRotationAngleSupported(angle) {
             pc.videoRotationAngle = angle
         }
@@ -154,6 +164,13 @@ final class CameraManager: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
     func capturePhoto(largest: Bool = false, _ done: @escaping (CGImage?) -> Void) {
         sessionQueue.async {
             guard self.photoHandler == nil, self.session.isRunning, self.session.outputs.contains(self.photoOutput) else {
+                done(nil)
+                return
+            }
+            // Asking for a photo while the camera has no live picture (the iPhone Duo moving between its
+            // screens, the camera being switched or interrupted) raises an exception that ends the app.
+            guard let connection = self.photoOutput.connection(with: .video), connection.isActive, connection.isEnabled else {
+                Diagnostics.log("Photo skipped: the camera had no live picture")
                 done(nil)
                 return
             }

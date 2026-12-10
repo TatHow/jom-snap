@@ -152,6 +152,14 @@ struct ThemeScreen<Content: View>: View {
     var close: (() -> Void)?
     @ViewBuilder let content: () -> Content
 
+    /// Pages open at the top. The screenshot job's crash log shot opens Settings at the bottom instead.
+    private var startAnchor: UnitPoint {
+        #if DEBUG
+        if ScreenshotDemo.scene == "crashlog" { return .bottom }
+        #endif
+        return .top
+    }
+
     var body: some View {
         ZStack {
             Theme.sky.ignoresSafeArea()
@@ -185,6 +193,7 @@ struct ThemeScreen<Content: View>: View {
                         .frame(maxWidth: 720)
                         .frame(maxWidth: .infinity)
                 }
+                .defaultScrollAnchor(startAnchor)
             }
         }
     }
@@ -615,6 +624,30 @@ struct SettingsPanel: View {
             ThemeNote(text: "The crown player (highest on the players list who is in frame) runs the game. On the staging and results screens, hold your right hand on a tile or an arrow to pick it (3 seconds to start with; change it under Hold to pick). Between rounds, cross your forearms in an X for 2 seconds to pause, or hold a T-pose to skip. Anyone raises both hands to carry on.")
             ThemeNote(text: "Music: CC0 tracks from OpenGameArt.org by cynicmusic, CleytonKauffman, Zane Little Music, Of Far Different Nature, Juhani Junkala and celestialghost8. Art: CC0 3D models by Kenney (kenney.nl).")
             ThemeNote(text: "Privacy: all camera processing stays on this iPhone. Saved players (name, picture and face signatures) stay on this iPhone and can be deleted any time. Snapshots are saved only when you tap Save.")
+        }
+        CrashLogCard()
+    }
+}
+
+/// The game's own log (`Diagnostics`): when it last crashed, where the log is, and a button to send it.
+struct CrashLogCard: View {
+    var body: some View {
+        ThemeCard(title: "Crash log", color: Color(red: 0.55, green: 0.6, blue: 0.75)) {
+            ThemeRow(label: "Last crash", detail: "The log is also in the Files app, in a Logs folder") {
+                Text(Diagnostics.lastCrashText)
+                    .font(Theme.font(16, .heavy)).foregroundStyle(Theme.navy)
+            }
+            ThemeNote(text: "If the game ever closes by itself, open it again and share the log here. It lists what the game was doing (screens, turning and folding the phone, camera, sound), never names or pictures.")
+            ShareLink(items: Diagnostics.files) {
+                Label("Share log", systemImage: "square.and.arrow.up.fill")
+                    .font(Theme.font(20, .black)).foregroundStyle(.white)
+                    .padding(.vertical, 12).frame(maxWidth: .infinity)
+                    .background(Capsule().fill(Color(red: 0.25, green: 0.65, blue: 1))
+                        .overlay(Capsule().stroke(Color.white, lineWidth: 3))
+                        .shadow(color: Theme.navy.opacity(0.35), radius: 0, x: 0, y: 5))
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 4).padding(.bottom, 12)
         }
     }
 }

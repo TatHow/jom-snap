@@ -21,7 +21,10 @@ final class GameEngine: ObservableObject {
         didSet {
             if let f = liveFrame, f.height > 0 {
                 let a = CGFloat(f.width) / CGFloat(f.height)
-                if abs(a - frameAspect) > 0.01 { frameAspect = a }
+                if abs(a - frameAspect) > 0.01 {
+                    frameAspect = a
+                    Diagnostics.log("Camera picture is now \(f.width)x\(f.height)")
+                }
             }
         }
     }
@@ -50,7 +53,11 @@ final class GameEngine: ObservableObject {
     @Published private(set) var introReady: Set<Int> = []
     /// Like a console dock: AirPlay on = TV mode (full body), AirPlay off = tabletop mode on the phone's screen.
     @Published var tvConnected = false {
-        didSet { if oldValue != tvConnected { setTabletop(!tvConnected) } }
+        didSet {
+            guard oldValue != tvConnected else { return }
+            Diagnostics.log(tvConnected ? "TV mode (game on the TV)" : "Tabletop mode (game on the phone)")
+            setTabletop(!tvConnected)
+        }
     }
     @Published var settings: GameSettings {
         didSet {
@@ -297,6 +304,7 @@ final class GameEngine: ObservableObject {
     }
 
     private func enter(_ p: Phase) {
+        Diagnostics.log("Game: \(p)" + (p.inRound ? ", \(mode.kind.title) round \(round + 1)" : ""))
         phase = p
         let fast = p == .telegraph || p == .live
         if fast != fastShutter {
@@ -589,6 +597,7 @@ final class GameEngine: ObservableObject {
         guard level != heat else { return }
         let wasCool = heat == 0
         heat = level
+        Diagnostics.log("Heat guard level \(level) (phone \(ProcessInfo.processInfo.thermalState.name), camera \(cameraPressure))")
         camera.setCoolDown(level > 0)
         if level > 0 && wasCool { showToast("Your phone is warm, so the game is easing off a little.") }
     }
@@ -1289,6 +1298,7 @@ final class GameEngine: ObservableObject {
         guard phase.inRound, !isPaused else { return }
         isPaused = true
         pausedBy = who
+        Diagnostics.log("Paused")
         pausedAt = CACurrentMediaTime()
         updateMusic()
         SoundFX.shared.chime()
@@ -1303,6 +1313,7 @@ final class GameEngine: ObservableObject {
 
     func resume() {
         guard isPaused else { return }
+        Diagnostics.log("Resumed")
         isPaused = false
         phaseStart += CACurrentMediaTime() - pausedAt
         updateMusic()
@@ -1380,7 +1391,7 @@ final class GameEngine: ObservableObject {
 // MARK: - Screenshot demo (Debug builds only)
 
 /// Lets the simulator screenshot job show real screens without a camera. Started with the launch argument
-/// `-JomSnapDemo <title|staging|results|players|settings|dodge>`, `-JomSnapDemoPortrait YES|NO` and optionally
+/// `-JomSnapDemo <title|staging|results|players|settings|crashlog|crashtest|dodge>`, `-JomSnapDemoPortrait YES|NO` and optionally
 /// `-JomSnapDemoAspect <width / height>` and `-JomSnapDemoRound <0-based round>` (dodge). Never in Release builds.
 enum ScreenshotDemo {
     static var scene: String? { UserDefaults.standard.string(forKey: "JomSnapDemo") }
@@ -1396,7 +1407,7 @@ enum ScreenshotDemo {
     static var panel: PanelPage? {
         switch scene {
         case "players": return .players
-        case "settings": return .settings
+        case "settings", "crashlog": return .settings
         default: return nil
         }
     }
@@ -1405,6 +1416,16 @@ enum ScreenshotDemo {
 extension GameEngine {
     func startScreenshotDemo() {
         guard let scene = ScreenshotDemo.scene else { return }
+        // The crash log card as it looks after a crash.
+        if scene == "crashlog", Diagnostics.lastCrash == nil { Diagnostics.lastCrash = Date().addingTimeInterval(-3 * 60) }
+        // Crashes on purpose (a Swift index error), so the screenshot job can check the crash log catches it.
+        if scene == "crashtest" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                let empty: [Int] = []
+                Diagnostics.log("Crash test: reading past the end of an empty list")
+                _ = empty[ScreenshotDemo.round + 1]
+            }
+        }
         var s = settings
         s.tabletop = !ScreenshotDemo.fullBody
         s.mirrorView = true

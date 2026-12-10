@@ -4,7 +4,9 @@ import SwiftUI
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        true
+        // First, so everything after it (and any crash) lands in the game's own log.
+        Diagnostics.start()
+        return true
     }
 
     func application(_ application: UIApplication, configurationForConnecting connectingSceneSession: UISceneSession,
@@ -42,6 +44,7 @@ enum OrientationLock {
     /// Re-applies the mask after tabletop mode or the setting changes, rotating the screen if needed.
     static func refresh() {
         let mask = self.mask
+        Diagnostics.log("Allowed screen orientations: \(mask.name)")
         for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
             where scene.session.role == .windowApplication {
             scene.windows.first?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
@@ -78,6 +81,16 @@ final class PhoneHostingController: FullScreenHostingController<PhoneRootView> {
             tvRegistration = registerSceneAccessory(UISceneAccessory.externalNonInteractive(sceneConfiguration: config))
             #endif
             NSLog("JomSnap TV: TV screen registered as a scene accessory: %@", tvRegistration == nil ? "no" : "yes")
+            Diagnostics.log("TV screen offered to iOS (scene accessory): \(tvRegistration == nil ? "no" : "yes")")
+        }
+    }
+
+    /// Turning the phone and folding or opening the iPhone Duo both arrive here as a new screen size.
+    override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        Diagnostics.log("Phone screen resizing to \(Diagnostics.text(size))")
+        coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+            Diagnostics.log("Phone screen now \(Diagnostics.describe(self?.view.window?.windowScene))")
         }
     }
 
@@ -138,10 +151,12 @@ final class ExternalSceneDelegate: UIResponder, UIWindowSceneDelegate {
         window.rootViewController = FullScreenHostingController(rootView: GameScreenView(engine: GameEngine.shared, isTV: true))
         window.isHidden = false
         self.window = window
+        Diagnostics.log("TV screen ready: \(Diagnostics.text(screen.currentMode?.size ?? .zero)) px, \(Diagnostics.describe(windowScene))")
         GameEngine.shared.tvConnected = true
     }
 
     func sceneDidDisconnect(_ scene: UIScene) {
+        Diagnostics.log("TV screen gone")
         window = nil
         GameEngine.shared.tvConnected = false
     }

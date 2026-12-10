@@ -67,6 +67,7 @@ jobs:
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             OTHER_SWIFT_FLAGS="$FLAGS" \
+            DEBUG_INFORMATION_FORMAT=dwarf-with-dsym \
             build > build.log 2>&1 || { grep -E "error:" build.log | sort -u | head -50; echo "BUILD FAILED"; exit 1; }
           grep -E "\*\* BUILD (SUCCEEDED|FAILED)" build.log || true
           # A failed compile can still leave an .app folder with only resources in it, so check for the binary.
@@ -103,6 +104,15 @@ jobs:
           path: out/${{ env.IPA_NAME }}
           if-no-files-found: error
 
+      # The build's symbols, kept with the run (not in the release), to turn crash addresses from the game's
+      # own log into file and line: llvm-symbolizer --obj=JomSnap.app.dSYM/Contents/Resources/DWARF/JomSnap
+      - name: Upload debug symbols
+        uses: actions/upload-artifact@v4
+        with:
+          name: dsym
+          path: build/Build/Products/Release-iphoneos/JomSnap.app.dSYM
+          if-no-files-found: warn
+
   release:
     needs: build
     runs-on: ubuntu-latest
@@ -110,8 +120,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
+          name: ipa
           path: dist
-          merge-multiple: true
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}

@@ -190,7 +190,12 @@ final class Music: ObservableObject {
     private func startEngine() -> Bool {
         if engine.isRunning { return true }
         engine.prepare()
-        do { try engine.start() } catch { return false }
+        do {
+            try engine.start()
+        } catch {
+            Diagnostics.log("Music: the audio engine won't start (\(error.localizedDescription))")
+            return false
+        }
         return true
     }
 

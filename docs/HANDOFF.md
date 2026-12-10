@@ -2,10 +2,21 @@
 
 Update this file at the end of every session: what changed, what's unverified, and what's next.
 
-## Current state (2026-12-10: 1.10.0 (13) released as v1.10.0, from branch `claude/v1.7-portrait-new-games`)
+## Current state (2026-12-10: 1.10.1 (14) on branch `claude/v1.7-portrait-new-games`, not built yet; v1.10.0 released)
 - Releases: v1.10.0 (current, built with Xcode 27.2 from 79cc74d) and v1.9.0. The build's release job prunes anything older; this cloud session can't delete releases itself. Give Kelvin the direct IPA link (`releases/download/v<ver>/JomSnap-v<ver>.ipa`): LiveContainer can't install from the release page.
 - Built 2026-12-10 17:00 UTC with Kelvin's OK, after he saw the Dodge & Grab clips. The first try sat 15 minutes without an `xcode-27` machine and was cancelled; re-running the failed job got one straight away. Kelvin is to play it on his iPhone Duo (iOS 27), mainly the TV screen over AirPlay and the new Dodge & Grab.
 - Not merged to `main` yet: Kelvin merges once he's happy after playing.
+
+## 1.10.1 (crash log, 2026-12-10)
+- Kelvin: 1.10.0 crashed after turning the iPhone Duo between landscape and portrait and folding and opening it several times. He couldn't find iOS's crash report (inside LiveContainer a crash is filed under LiveContainer), so he asked for a log in the app's own data folder.
+- **The game's own log** (`App/Diagnostics.swift`): Documents/Logs/JomSnap-log.txt (over 1 MB it becomes JomSnap-log-older.txt). Shown in the Files app (`UIFileSharingEnabled`, `LSSupportsOpeningDocumentsInPlace`; nothing else lives in Documents, profiles are in Application Support). Notes launches (version, iOS, device model, binary UUID and load address), screens connecting and resizing (rotation, fold), device orientation, allowed orientations, TV mode, camera on/off/opened/rotated/errors/interruptions, audio route changes and engine restarts, game steps, heat, pauses, memory warnings. Every line has the memory use.
+- **Crash catcher**: stderr goes into the log (Swift writes "Fatal error: ..." there before crashing); handlers for SIGTRAP, SIGABRT, SIGSEGV, SIGBUS, SIGILL, SIGFPE write a backtrace on their own stack, then hand the signal back so iOS still files its report; uncaught exceptions are logged with their reason. A crash leaves a mark, so Settings shows "Last crash" next time. iOS's own crash and hang reports (MetricKit) are saved next to the log as ios-report-*.json.
+- **Settings, Crash log card**: last crash time, where the log is, and Share log (the files through the share sheet).
+- **Two guards against likely crashes on the Duo** (unconfirmed until a log arrives): sound effects no longer start a player while the audio engine is stopped (an exception that ends the app; the engine stops whenever the audio hardware changes, which folding may do), and photos (face checks, snapshots) are skipped while the camera has no live picture (also an exception).
+- The IPA build now keeps the build's symbols as a `dsym` artifact of the run, and the release job only downloads the IPA.
+
+## Unverified in 1.10.1
+- The rotation and fold crash itself: no log yet. Next: Kelvin installs 1.10.1, makes it crash, shares the log.
 
 ## 1.10.0 (released as v1.10.0; from Kelvin's 1.9 playtest, 2026-12-10)
 - **AirPlay gets its own TV screen on iOS 27.** In 1.9 the TV mirrored the phone (iPhone Duo shape, cover screen and camera light included). iOS 27 no longer creates the TV scene from the Info.plist entry: the app has to register it as a scene accessory (Apple: "Presenting content on a connected display"). `PhoneHostingController` (AppDelegate.swift) does what NX2Apple does: `registerSceneAccessory(UISceneAccessory.externalNonInteractive(sceneConfiguration:))` with the TV config and `ExternalSceneDelegate`, under `#available(iOS 27.0, *)`. The Info.plist entry and `configurationForConnecting` stay for iOS 26 and earlier. The phone goes dark while the TV plays (no FPS counter; Kelvin didn't want one). This also matters inside LiveContainer, whose own binary decides which iOS rules apply.
@@ -80,6 +91,6 @@ Kelvin's new flow (2026-12-10). Mockups: project files `mockups-v1.8/`.
 - All the new modes' timings and sizes (`unit`, `wf`/`hf`) were tuned on paper. Play-test them in a living room and on the iPhone Duo in portrait.
 
 ## Next
-1. Kelvin plays 1.10.0. Check the TV gets its own screen (if it still mirrors inside LiveContainer, a Sideloadly install tells whether LiveContainer is the cause), then tune Dodge & Grab, music levels, the hold time and the face thresholds from his feedback.
+1. Kelvin sends the 1.10.1 crash log (rotation and folding crash); fix what it shows. Then Kelvin plays 1.10.0 further. Check the TV gets its own screen (if it still mirrors inside LiveContainer, a Sideloadly install tells whether LiveContainer is the cause), then tune Dodge & Grab, music levels, the hold time and the face thresholds from his feedback.
 2. The review's P2 (fairness, needs a playtest where people cross paths), then P3 (smoothness and heat) as its own build.
 3. Merge this branch to `main` once Kelvin is happy.

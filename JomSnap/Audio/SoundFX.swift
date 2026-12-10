@@ -12,6 +12,8 @@ final class SoundFX {
     private let speech = AVSpeechSynthesizer()
     private let announcerDuck = AnnouncerDuck()
     private let synthQueue = DispatchQueue(label: "jomsnap.sfx", qos: .userInitiated)
+    /// The engine wouldn't start last time, so the log notes it once rather than for every sound.
+    private var startFailed = false
 
     enum Wave { case sine, square, noise }
 
@@ -46,6 +48,12 @@ final class SoundFX {
             players.append(p)
         }
         try? engine.start()
+        // Folding the iPhone Duo, AirPlay and headphones change the audio hardware, which stops the engine.
+        // Stop the players too, so the next sound starts its player again from a clean state.
+        NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine,
+                                               queue: .main) { [weak self] _ in
+            self?.players.forEach { $0.stop() }
+        }
         speech.delegate = announcerDuck
         for r in Self.fixed { cache[r] = Self.synth(format: format, r) }
     }
@@ -83,7 +91,19 @@ final class SoundFX {
 
     private func play(_ buf: AVAudioPCMBuffer?) {
         guard let buf else { return }
-        if !engine.isRunning { try? engine.start() }
+        // Starting a player while the engine is stopped raises an exception that ends the app, and the engine
+        // stops whenever the audio hardware changes (see init). If it won't start again, skip the sound.
+        if !engine.isRunning {
+            engine.prepare()
+            do {
+                try engine.start()
+                startFailed = false
+            } catch {
+                if !startFailed { Diagnostics.log("Sound effects: the audio engine won't start (\(error.localizedDescription))") }
+                startFailed = true
+                return
+            }
+        }
         let p = players[next]
         next = (next + 1) % players.count
         p.scheduleBuffer(buf, at: nil, options: .interrupts, completionHandler: nil)
