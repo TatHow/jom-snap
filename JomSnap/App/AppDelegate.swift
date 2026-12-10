@@ -50,10 +50,30 @@ enum OrientationLock {
     }
 }
 
-final class FullScreenHostingController<Content: View>: UIHostingController<Content> {
+class FullScreenHostingController<Content: View>: UIHostingController<Content> {
     override var prefersStatusBarHidden: Bool { true }
     override var prefersHomeIndicatorAutoHidden: Bool { true }
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { OrientationLock.mask }
+}
+
+/// The phone's main screen. It also offers the TV its own screen, the way NX2Apple does it.
+/// From iOS 27, iOS only gives an app a separate TV scene when a view controller registers it as a scene
+/// accessory; the Info.plist entry alone no longer does it, and iOS just mirrors the phone (the TV then shows the
+/// iPhone Duo's screen shape). iOS 26 and earlier still go by the Info.plist entry, so the app keeps both.
+final class PhoneHostingController: FullScreenHostingController<PhoneRootView> {
+    /// The TV registration (a UISceneAccessoryRegistration on iOS 27). Held here, because the TV screen only
+    /// stays offered while the registration is alive.
+    private var tvRegistration: AnyObject?
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        if #available(iOS 27.0, *) {
+            let config = UISceneConfiguration(name: "TV", sessionRole: .windowExternalDisplayNonInteractive)
+            config.delegateClass = ExternalSceneDelegate.self
+            tvRegistration = registerSceneAccessory(UISceneAccessory.externalNonInteractive(sceneConfiguration: config))
+            NSLog("JomSnap TV: registered the TV screen as a scene accessory (iOS 27)")
+        }
+    }
 }
 
 /// The phone: the game itself, or host controls while the TV shows the game.
@@ -64,7 +84,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let windowScene = scene as? UIWindowScene else { return }
         let window = UIWindow(windowScene: windowScene)
-        window.rootViewController = FullScreenHostingController(rootView: PhoneRootView(engine: GameEngine.shared))
+        window.rootViewController = PhoneHostingController(rootView: PhoneRootView(engine: GameEngine.shared))
         window.makeKeyAndVisible()
         self.window = window
         GameEngine.shared.boot()
@@ -72,9 +92,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 }
 
 /// The TV over AirPlay Screen Mirroring: a full-screen game view of its own, at the TV's own size and shape.
-/// Declared in Info.plist (UIWindowSceneSessionRoleExternalDisplayNonInteractive) so iOS hands the app a separate
-/// TV scene instead of mirroring the phone. Note: apps built with the iOS 27 SDK must also call
-/// registerSceneAccessory(.externalNonInteractive(...)); add that once GitHub's runners have Xcode 27.
+/// iOS 26 and earlier create it from the Info.plist entry (UIWindowSceneSessionRoleExternalDisplayNonInteractive);
+/// iOS 27 creates it from the scene accessory that PhoneHostingController registers. Either way the phone goes
+/// dark while the TV plays (PhoneRootView).
 @objc(JomSnapExternalSceneDelegate)
 final class ExternalSceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?

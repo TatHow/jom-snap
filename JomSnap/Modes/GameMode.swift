@@ -320,23 +320,32 @@ enum BoxStage: Int, CaseIterable, Identifiable {
         return [Color(red: v.0, green: v.1, blue: v.2), Color(red: v.3, green: v.4, blue: v.5)]
     }
 
-    /// Box buddies on screen in a round (0-based).
+    /// Box buddies on screen in a round (0-based). Never fewer than 3 (Kelvin, 2026-12-10).
     func boxCount(round r: Int) -> Int {
-        let base = [1, 1, 1, 2, 2, 2, 2, 2, 2, 3][rawValue]
-        let cap = [2, 2, 3, 3, 3, 3, 4, 4, 4, 5][rawValue]
+        let base = [3, 3, 3, 3, 4, 4, 4, 4, 5, 5][rawValue]
+        let cap = [4, 4, 5, 5, 5, 6, 6, 6, 7, 7][rawValue]
         return min(base + r / 2, cap)
+    }
+
+    /// How many of a round's boxes move; the rest sit still. About a third sit still (at least one), except
+    /// for a gentle start with a single mover in the first two rounds of the first three stages.
+    func movingCount(round r: Int, of total: Int) -> Int {
+        if r < 2 && rawValue < 3 { return 1 }
+        return max(1, total - max(1, (total + 1) / 3))
     }
 
     /// Stars to grab from round 3 on.
     var goodies: Int { [1, 2, 2, 2, 2, 3, 3, 3, 3, 4][rawValue] }
 
     var speed: ClosedRange<CGFloat> {
-        let lo = 0.05 + CGFloat(rawValue) * 0.009
-        return lo...(lo + 0.035)
+        let lo = 0.06 + CGFloat(rawValue) * 0.01
+        return lo...(lo + 0.04)
     }
 
-    /// From stage 5, boxes bounce diagonally.
+    /// From stage 5, boxes can fly diagonally from the first round.
     var diagonal: Bool { rawValue >= 4 }
+    /// The round from which moving boxes change direction mid-round (0-based): round 5, or round 4 from stage 7.
+    var turnsFromRound: Int { rawValue >= 6 ? 3 : 4 }
     /// From stage 6, stars drift too.
     var driftingStars: Bool { rawValue >= 5 }
 }
@@ -350,7 +359,13 @@ final class BoxDodgeMode: GameMode {
     var needsOutlines: Bool { true }
     private(set) var stage: BoxStage = .jellyPark
 
-    private struct MovingBox { var origin: CGRect; var vx: CGFloat; var vy: CGFloat; var look: BoxLook }
+    /// A box buddy. Still ones have no legs and keep their spot all round. Moving ones bounce around the play
+    /// area; each leg is a velocity that starts at `at` seconds into the round, so in later rounds a box can
+    /// turn or reverse mid-round. Positions are a pure function of time, so the snapshot judges exactly what
+    /// was drawn.
+    private struct MovingBox { var origin: CGRect; var legs: [Leg]; var look: BoxLook }
+    private struct Leg { var at: Double; var vx: CGFloat; var vy: CGFloat }
+    private enum Path: CaseIterable { case across, upDown, diagonal }
     private struct Goodie { var origin: CGPoint; var radius: CGFloat; var vx: CGFloat; var phase: Double }
     private var boxes: [MovingBox] = []
     private var goodies: [Goodie] = []
@@ -358,6 +373,8 @@ final class BoxDodgeMode: GameMode {
     private var xRange: ClosedRange<CGFloat> = 0.03...0.97
     private var yRange: ClosedRange<CGFloat> = 0.1...0.95
     private var tabletop = false
+    /// This round's moving boxes change direction mid-round.
+    private var turns = false
 
     func startRound(_ ctx: RoundContext) {
         stage = ctx.stage
@@ -381,27 +398,65 @@ final class BoxDodgeMode: GameMode {
         }
         xRange = 0.03...0.97
         yRange = top...bottom
-        let speedUp = (1 + CGFloat(r) * 0.04) * (table ? 0.8 : 1)
-        let grow: CGFloat = table ? 1.6 : 1
+        // Smaller boxes than before (Kelvin, 2026-12-10); tabletop players sit close, so a bit bigger there.
+        let grow: CGFloat = table ? 1.3 : 1
+        let total = min(stage.boxCount(round: r), table ? 5 : 7)
+        let moving = stage.movingCount(round: r, of: total)
+        turns = r >= stage.turnsFromRound
+        // Faster every round, on top of each stage's own speed.
+        let speedUp = (1 + CGFloat(r) * 0.1) * (table ? 0.8 : 1)
+        // Directions open up as the match goes on: side to side first, then up and down and diagonal,
+        // then turns mid-round.
+        let paths: [Path] = r < 2 ? (stage.diagonal ? [.across, .diagonal] : [.across]) : Path.allCases
+        let ps = ctx.poses
         var placed: [CGRect] = []
         boxes = []
-        for i in 0..<stage.boxCount(round: r) {
-            let w = CGFloat.random(in: 0.09...0.13) * grow * wf, hh = CGFloat.random(in: 0.13...0.19) * grow * hf
+        for i in 0..<total {
+            let w = CGFloat.random(in: 0.07...0.1) * grow * wf, hh = CGFloat.random(in: 0.1...0.145) * grow * hf
+            let still = i >= moving
+            let maxX = 0.97 - w, maxY = max(top, bottom - hh)
             var rect = CGRect(x: 0.5, y: top, width: w, height: hh)
             for _ in 0..<12 {
-                rect.origin = CGPoint(x: CGFloat.random(in: 0.03...(0.97 - w)), y: CGFloat.random(in: top...max(top, bottom - hh)))
-                if !placed.contains(where: { $0.insetBy(dx: -0.05, dy: -0.05).intersects(rect) }) { break }
+                if still, (i - moving) % 2 == 0, !ps.isEmpty {
+                    // Every other still box sits on someone's spot, at head or chest height and a little to one
+                    // side, so they have to lean, duck or step away.
+                    let pose = ps[(i + Int.random(in: 0..<ps.count)) % ps.count]
+                    let y = (Bool.random() ? pose.head?.y : pose.shoulderMid?.y) ?? pose.center.y
+                    let x = pose.center.x + CGFloat.random(in: -0.8...0.8) * w
+                    rect.origin = CGPoint(x: clamp(x - w / 2, 0.03, maxX), y: clamp(y - hh / 2, top, maxY))
+                } else {
+                    rect.origin = CGPoint(x: CGFloat.random(in: 0.03...maxX), y: CGFloat.random(in: top...maxY))
+                }
+                if !placed.contains(where: { $0.insetBy(dx: -0.04, dy: -0.04).intersects(rect) }) { break }
             }
             placed.append(rect)
-            let v = CGFloat.random(in: stage.speed) * speedUp * (Bool.random() ? 1 : -1)
-            let vy = stage.diagonal ? CGFloat.random(in: stage.speed) * 0.6 * (Bool.random() ? 1 : -1) : 0
-            boxes.append(MovingBox(origin: rect, vx: v, vy: vy, look: BoxLook(theme: stage.theme, variant: i + Int.random(in: 0..<4))))
+            var legs: [Leg] = []
+            if !still {
+                // The first mover always shows the newest direction, so each step up is easy to spot.
+                let path = i == 0 && r >= 2 ? [Path.upDown, .diagonal].randomElement()! : paths.randomElement()!
+                let v = CGFloat.random(in: stage.speed) * speedUp
+                let sx: CGFloat = Bool.random() ? 1 : -1, sy: CGFloat = Bool.random() ? 1 : -1
+                switch path {
+                case .across: legs = [Leg(at: 0, vx: v * sx, vy: 0)]
+                case .upDown: legs = [Leg(at: 0, vx: 0, vy: v * 0.75 * sy)]
+                case .diagonal: legs = [Leg(at: 0, vx: v * 0.8 * sx, vy: v * 0.6 * sy)]
+                }
+                if turns {
+                    // One surprise turn during the live part, two from round 6 or stage 8.
+                    var at = telegraphDuration + liveDuration * Double.random(in: 0.2...0.4)
+                    for _ in 0..<(r >= 5 || stage.rawValue >= 7 ? 2 : 1) {
+                        guard let last = legs.last else { break }
+                        legs.append(turn(last, at: at))
+                        at += liveDuration * Double.random(in: 0.3...0.4)
+                    }
+                }
+            }
+            boxes.append(MovingBox(origin: rect, legs: legs, look: BoxLook(theme: stage.theme, variant: i + Int.random(in: 0..<4))))
         }
 
         // Stars to grab, from round 3 on, placed where players can reach them.
         goodies = []
         if r >= 2 {
-            let ps = ctx.poses
             for i in 0..<stage.goodies {
                 let anchor = ps.isEmpty ? nil : ps[i % ps.count]
                 let ph = table ? 0.55 * hf : (anchor?.height ?? h)
@@ -429,10 +484,28 @@ final class BoxDodgeMode: GameMode {
         return lo + (m <= span ? m : 2 * span - m)
     }
 
+    /// A mid-round change of direction: straight back the way it came, or off at a new angle, sometimes with
+    /// a burst of speed.
+    private func turn(_ leg: Leg, at: Double) -> Leg {
+        let speed = hypot(leg.vx, leg.vy)
+        guard speed > 0 else { return Leg(at: at, vx: 0, vy: 0) }
+        let ux = leg.vx / speed, uy = leg.vy / speed
+        let angle: CGFloat = Bool.random() ? .pi : CGFloat.random(in: 0.35...0.65) * .pi * (Bool.random() ? 1 : -1)
+        let v = speed * (Bool.random() ? 1.3 : 1)
+        return Leg(at: at, vx: (ux * cos(angle) - uy * sin(angle)) * v, vy: (ux * sin(angle) + uy * cos(angle)) * v)
+    }
+
     private func rect(_ b: MovingBox, t: Double) -> CGRect {
         let w = b.origin.width, h = b.origin.height
-        let x = reflect(b.origin.minX + b.vx * CGFloat(t), xRange.lowerBound, xRange.upperBound - w)
-        let y = reflect(b.origin.minY + b.vy * CGFloat(t), yRange.lowerBound, max(yRange.lowerBound, yRange.upperBound - h))
+        // Distance travelled so far, leg by leg; bouncing off the edges is folded in by `reflect`.
+        var dx: CGFloat = 0, dy: CGFloat = 0
+        for (i, leg) in b.legs.enumerated() where leg.at < t {
+            let end = i + 1 < b.legs.count ? min(t, b.legs[i + 1].at) : t
+            dx += leg.vx * CGFloat(end - leg.at)
+            dy += leg.vy * CGFloat(end - leg.at)
+        }
+        let x = reflect(b.origin.minX + dx, xRange.lowerBound, xRange.upperBound - w)
+        let y = reflect(b.origin.minY + dy, yRange.lowerBound, max(yRange.lowerBound, yRange.upperBound - h))
         return CGRect(x: x, y: y, width: w, height: h)
     }
 
@@ -530,7 +603,7 @@ final class BoxDodgeMode: GameMode {
 
     func banner(phase: RoundPhase) -> String {
         switch phase {
-        case .telegraph: return goodies.isEmpty ? "Watch them move..." : "Spot the stars..."
+        case .telegraph: return turns ? "Careful, they turn!" : (goodies.isEmpty ? "Watch them move..." : "Spot the stars...")
         case .live: return goodies.isEmpty ? "DODGE!" : "DODGE & GRAB!"
         case .frozen: return "SNAP!"
         }

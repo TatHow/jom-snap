@@ -613,33 +613,63 @@ struct TitleLogo: View {
     private let ink = Color(red: 0.23, green: 0.18, blue: 0.29)
 
     var body: some View {
-        VStack(spacing: -24 * scale) {
-            HStack(spacing: 2 * scale) {
-                letter("J", Theme.coral)
-                Lens(scale: scale).frame(width: 84 * scale, height: 84 * scale).offset(y: 8 * scale)
-                letter("m", Color(red: 1, green: 0.66, blue: 0.3))
-            }
-            HStack(spacing: 0) {
-                letter("S", Theme.sun)
-                letter("n", Color(red: 0.44, green: 0.86, blue: 0.55))
-                letter("a", Color(red: 0.36, green: 0.88, blue: 1))
-                letter("p", Theme.coral)
-                letter("!", Color(red: 0.7, green: 0.61, blue: 1))
+        VStack(spacing: 6 * scale) {
+            // The logo is drawn twice from one layout: first every letter as a white sticker backing, then the
+            // colored letters with their dark outline on top. Drawing each letter with its own white border let
+            // every letter's border cover the right edge of the letter before it.
+            ZStack {
+                rows(backing: true)
+                rows(backing: false)
             }
             Text("PARTY GAME!")
                 .font(Theme.font(20 * scale, .black)).foregroundStyle(ink)
                 .padding(.horizontal, 18 * scale).padding(.vertical, 5 * scale)
                 .background(Capsule().fill(Color.white).overlay(Capsule().stroke(ink, lineWidth: 4 * scale)))
-                .padding(.top, 30 * scale)
         }
     }
 
-    private func letter(_ s: String, _ c: Color) -> some View {
-        Text(s)
-            .font(Theme.font(128 * scale, .black))
-            .foregroundStyle(c)
-            .outlined(ink, width: 4 * scale)
-            .outlined(.white, width: 9 * scale)
+    private func rows(backing: Bool) -> some View {
+        VStack(spacing: -24 * scale) {
+            HStack(spacing: 6 * scale) {
+                letter("J", Theme.coral, backing)
+                lens(backing)
+                letter("m", Color(red: 1, green: 0.66, blue: 0.3), backing)
+            }
+            // A little space between letters so the dark outlines don't touch either.
+            HStack(spacing: 5 * scale) {
+                letter("S", Theme.sun, backing)
+                letter("n", Color(red: 0.44, green: 0.86, blue: 0.55), backing)
+                letter("a", Color(red: 0.36, green: 0.88, blue: 1), backing)
+                letter("p", Theme.coral, backing)
+                letter("!", Color(red: 0.7, green: 0.61, blue: 1), backing)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func letter(_ s: String, _ c: Color, _ backing: Bool) -> some View {
+        let text = Text(s).font(Theme.font(128 * scale, .black))
+        if backing {
+            text.foregroundStyle(Color.white)
+                .outlined(.white, width: 4 * scale)
+                .outlined(.white, width: 9 * scale)
+        } else {
+            text.foregroundStyle(c).outlined(ink, width: 4 * scale)
+        }
+    }
+
+    @ViewBuilder
+    private func lens(_ backing: Bool) -> some View {
+        Group {
+            if backing {
+                // The same white border as the letters: 4 for the lens ring plus 9.
+                Circle().fill(Color.white).padding(-13 * scale)
+            } else {
+                Lens(scale: scale)
+            }
+        }
+        .frame(width: 84 * scale, height: 84 * scale)
+        .offset(y: 8 * scale)
     }
 
     private struct Lens: View {

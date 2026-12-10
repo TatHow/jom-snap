@@ -67,7 +67,8 @@ enum VisionJobs {
             return ptr[y * bpr + x]
         }
 
-        var result: [Int: [CGPoint]] = [:]
+        // Each player claims the person instance most of their torso joints sit on.
+        var claims: [UInt8: [Int]] = [:]
         let anchors: [Joint] = [.neck, .root, .leftShoulder, .rightShoulder, .leftHip, .rightHip, .nose]
         for (pid, pose) in poses {
             var votes: [UInt8: Int] = [:]
@@ -77,11 +78,64 @@ enum VisionJobs {
                     if l != 0 { votes[l, default: 0] += 1 }
                 }
             }
-            if let best = votes.max(by: { $0.value < $1.value })?.key {
-                result[pid] = byLabel[best] ?? []
+            if votes.isEmpty {
+                // No torso joint landed on a person (a coarse mask, or someone lying down): let every joint vote.
+                for p in pose.points.values {
+                    let l = label(at: p)
+                    if l != 0 { votes[l, default: 0] += 1 }
+                }
+            }
+            if let best = votes.max(by: { $0.value < $1.value })?.key { claims[best, default: []].append(pid) }
+        }
+
+        // Vision gives people who touch or overlap (feet together, one leaning on another) one shared outline,
+        // so a star touched by one player used to score for both. Hand each outline point to the player whose
+        // skeleton is nearest, and drop points far from every skeleton (someone who isn't playing).
+        let aspect = CGFloat(pass.image.width) / CGFloat(max(1, pass.image.height))
+        var result: [Int: [CGPoint]] = [:]
+        for (instance, pids) in claims {
+            let owners: [(pid: Int, bones: [Segment], reach: CGFloat)] = pids.compactMap { pid in
+                guard let pose = poses[pid] else { return nil }
+                let span = max(pose.height, hypot(pose.bounds.width * aspect, pose.bounds.height))
+                return (pid, segments(pose, aspect: aspect), max(0.06, span * 0.3))
+            }
+            for o in owners { result[o.pid] = [] }
+            for p in byLabel[instance] ?? [] {
+                let q = CGPoint(x: p.x * aspect, y: p.y)
+                var best = -1, nearest = CGFloat.infinity
+                for (i, o) in owners.enumerated() {
+                    let d = distance(q, o.bones)
+                    if d < nearest { nearest = d; best = i }
+                }
+                if best >= 0, nearest <= owners[best].reach { result[owners[best].pid, default: []].append(p) }
             }
         }
         return result
+    }
+
+    private typealias Segment = (a: CGPoint, b: CGPoint)
+
+    /// The pose's bones (and every joint, for joints without a partner), with x scaled by the image's aspect
+    /// so distances come out in image-height units.
+    private static func segments(_ pose: Pose, aspect: CGFloat) -> [Segment] {
+        func s(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x * aspect, y: p.y) }
+        var out: [Segment] = []
+        for (a, b) in Joint.bones {
+            if let pa = pose[a], let pb = pose[b] { out.append((s(pa), s(pb))) }
+        }
+        for q in pose.points.values { out.append((s(q), s(q))) }
+        return out
+    }
+
+    private static func distance(_ p: CGPoint, _ bones: [Segment]) -> CGFloat {
+        var best = CGFloat.infinity
+        for (a, b) in bones {
+            let dx = b.x - a.x, dy = b.y - a.y
+            let len2 = dx * dx + dy * dy
+            let t = len2 > 0 ? min(1, max(0, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2)) : 0
+            best = min(best, hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy)))
+        }
+        return best
     }
 
     struct FaceFind {

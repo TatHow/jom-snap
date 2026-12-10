@@ -16,10 +16,10 @@ More than one Claude account works on this repo. Read `docs/HANDOFF.md` first, a
 
 ## Building
 - The project is generated: `xcodegen generate` turns `project.yml` into `JomSnap.xcodeproj`, which is not committed. Info.plist keys live in `project.yml`.
-- Both workflows pin Xcode 26.6.0 and XcodeGen 2.49.0, so a runner image update can't change the build.
+- Both workflows run on GitHub's `xcode-27` runner and pin Xcode 27.2 and XcodeGen 2.49.0, so a runner image update can't change the build. Xcode 27 (the iOS 27 SDK) is needed for the TV screen: from iOS 27, AirPlay only gets its own screen when `PhoneHostingController` registers it with `registerSceneAccessory`; without it iOS mirrors the phone. Keep the Info.plist scene entry too, for iOS 26 and earlier.
 - There is no Mac or Swift toolchain in Claude's cloud container. Compile errors only show up in the GitHub Actions build. To check Swift syntax there, a tree-sitter parse catches syntax errors but not type errors.
 - There are no unit tests yet.
-- To show Kelvin real screens without a device, run `.github/workflows/screenshots.yml` (simulator, Debug, no IPA or release; a pushed commit message containing `[shots]` also starts it).
+- To show Kelvin real screens without a device, run `.github/workflows/screenshots.yml` (simulator, Debug, no IPA or release; a pushed commit message containing `[shots]` also starts it). It also records short Dodge & Grab clips (the `dodge` demo scene).
 
 ## Code map
 - `JomSnap/Game/GameEngine.swift`: the whole game loop, a singleton on the main thread. Phases: title (camera off) → setup (the staging screen: live camera, face matching, game picker along the top) → modeIntro (how to play + ready) → telegraph → live → snapshot → reveal → scoreboard → results (live camera again, hand-picked "what's next" tiles). Also covers Party mode, gesture menus, the music cue for each screen (`updateMusic`), and profile recognition hooks.

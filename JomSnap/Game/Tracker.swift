@@ -40,6 +40,32 @@ final class Tracker {
             tracks[pair.track]?.lastSeen = now
         }
 
+        // Pick lost players back up. Standing up, lying down or crawling across the room moves a body and
+        // changes how tall it looks too much for the frame-to-frame match above, and that player then stayed
+        // lost for the rest of the match while their body sat there unmatched. During a match nearly everyone
+        // in view is a player, so a player lost for a moment takes the nearest body left over, reaching further
+        // the longer they've been lost. If two players end up the wrong way round, the face check at the next
+        // snapshot swaps them back.
+        if !allowNew {
+            var late: [(cost: CGFloat, track: Int, pose: Int)] = []
+            for (id, tr) in tracks where !usedTracks.contains(id) {
+                let age = now - tr.lastSeen
+                guard age >= 0.3 else { continue }
+                let reach = min(1.5, 0.5 + 0.6 * CGFloat(age))
+                for (pi, p) in poses.enumerated() where !usedPoses.contains(pi) && p.points.count >= 5 {
+                    let d = hypot(p.center.x - tr.pose.center.x, p.center.y - tr.pose.center.y)
+                    if d < reach { late.append((d, id, pi)) }
+                }
+            }
+            late.sort { $0.cost < $1.cost }
+            for pair in late where !usedTracks.contains(pair.track) && !usedPoses.contains(pair.pose) {
+                usedTracks.insert(pair.track)
+                usedPoses.insert(pair.pose)
+                tracks[pair.track]?.pose = poses[pair.pose]
+                tracks[pair.track]?.lastSeen = now
+            }
+        }
+
         var rest = poses.enumerated().filter { !usedPoses.contains($0.offset) }.map(\.element)
         rest.sort { $0.height > $1.height }
         unassigned = []

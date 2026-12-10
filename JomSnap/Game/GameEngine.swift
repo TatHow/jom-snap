@@ -1380,13 +1380,17 @@ final class GameEngine: ObservableObject {
 // MARK: - Screenshot demo (Debug builds only)
 
 /// Lets the simulator screenshot job show real screens without a camera. Started with the launch argument
-/// `-JomSnapDemo <title|staging|results|players|settings>`, `-JomSnapDemoPortrait YES|NO` and optionally
-/// `-JomSnapDemoAspect <width / height>`. Never in Release builds.
+/// `-JomSnapDemo <title|staging|results|players|settings|dodge>`, `-JomSnapDemoPortrait YES|NO` and optionally
+/// `-JomSnapDemoAspect <width / height>` and `-JomSnapDemoRound <0-based round>` (dodge). Never in Release builds.
 enum ScreenshotDemo {
     static var scene: String? { UserDefaults.standard.string(forKey: "JomSnapDemo") }
     static var portrait: Bool { UserDefaults.standard.bool(forKey: "JomSnapDemoPortrait") }
     /// Letterbox the app to another screen shape (width / height), e.g. 1.42 for the iPhone Duo. 0 = off.
     static var aspect: Double { UserDefaults.standard.double(forKey: "JomSnapDemoAspect") }
+    /// The Dodge & Grab round the dodge scene jumps to (0-based).
+    static var round: Int { UserDefaults.standard.integer(forKey: "JomSnapDemoRound") }
+    /// The dodge scene plays the TV way: whole bodies, standing back from the camera.
+    static var fullBody: Bool { scene == "dodge" }
 
     /// The phone panel to open on launch, if any.
     static var panel: PanelPage? {
@@ -1402,14 +1406,14 @@ extension GameEngine {
     func startScreenshotDemo() {
         guard let scene = ScreenshotDemo.scene else { return }
         var s = settings
-        s.tabletop = true
+        s.tabletop = !ScreenshotDemo.fullBody
         s.mirrorView = true
-        s.upperBodyOnly = true
+        s.upperBodyOnly = !ScreenshotDemo.fullBody
         s.tabletopOrientation = ScreenshotDemo.portrait ? .portrait : .landscape
         settings = s
         DispatchQueue.main.async { OrientationLock.refresh() }
         seedDemoProfiles()
-        guard scene == "staging" || scene == "results" else { return }
+        guard ["staging", "results", "dodge"].contains(scene) else { return }
         redoSetup()
         let started = CACurrentMediaTime()
         var named = false
@@ -1425,9 +1429,18 @@ extension GameEngine {
                     self.setProfile(profs[[1, 0, 2][i]].id, for: p.id)
                 }
                 if scene == "results" { self.demoResults() }
+                if scene == "dodge" { self.demoDodge() }
             }
         }
         RunLoop.main.add(t, forMode: .common)
+    }
+
+    /// Jumps straight into a Dodge & Grab round on the Night Market stage, skipping the get-ready screen.
+    private func demoDodge() {
+        pick(stage: .nightMarket)
+        guard phase == .modeIntro else { return }
+        round = min(max(0, ScreenshotDemo.round), totalRounds - 1)
+        startRound()
     }
 
     /// Jumps to the end of a Funny Faces match with made-up scores.
@@ -1461,9 +1474,30 @@ extension GameEngine {
         let onTile = time.truncatingRemainder(dividingBy: 4.0) < pickHold * 0.8
         var poses: [Pose] = []
         for (i, x) in xs.enumerated() {
-            poses.append(Self.demoPose(x: x, portrait: portrait, point: i == 1 && onTile ? target : nil))
+            if ScreenshotDemo.fullBody {
+                // Swaying a little, like people waiting for the snap.
+                poses.append(Self.demoFullPose(x: x + 0.015 * CGFloat(sin(time * 1.3 + Double(i) * 2))))
+            } else {
+                poses.append(Self.demoPose(x: x, portrait: portrait, point: i == 1 && onTile ? target : nil))
+            }
         }
         ingest(image, poses, 0.6)
+    }
+
+    /// A whole standing body in a landscape camera picture, about three quarters of the picture tall.
+    private static func demoFullPose(x: CGFloat) -> Pose {
+        let p: [Joint: CGPoint] = [
+            .nose: CGPoint(x: x, y: 0.2), .leftEye: CGPoint(x: x + 0.008, y: 0.19), .rightEye: CGPoint(x: x - 0.008, y: 0.19),
+            .leftEar: CGPoint(x: x + 0.018, y: 0.195), .rightEar: CGPoint(x: x - 0.018, y: 0.195),
+            .neck: CGPoint(x: x, y: 0.27),
+            .leftShoulder: CGPoint(x: x + 0.045, y: 0.28), .rightShoulder: CGPoint(x: x - 0.045, y: 0.28),
+            .leftElbow: CGPoint(x: x + 0.06, y: 0.41), .rightElbow: CGPoint(x: x - 0.06, y: 0.41),
+            .leftWrist: CGPoint(x: x + 0.065, y: 0.52), .rightWrist: CGPoint(x: x - 0.065, y: 0.52),
+            .root: CGPoint(x: x, y: 0.53), .leftHip: CGPoint(x: x + 0.03, y: 0.53), .rightHip: CGPoint(x: x - 0.03, y: 0.53),
+            .leftKnee: CGPoint(x: x + 0.032, y: 0.72), .rightKnee: CGPoint(x: x - 0.032, y: 0.72),
+            .leftAnkle: CGPoint(x: x + 0.034, y: 0.9), .rightAnkle: CGPoint(x: x - 0.034, y: 0.9),
+        ]
+        return Pose(points: p)
     }
 
     private static var roomCache: [CGFloat: CGImage] = [:]

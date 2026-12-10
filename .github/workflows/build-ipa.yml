@@ -13,19 +13,9 @@ concurrency:
 
 jobs:
   build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # Newest Xcode / iOS SDK on GitHub's runners (needed for new devices like iPhone Duo).
-          - flavor: latest
-            runner: macos-26
-            suffix: ""
-          # Older toolchain, the same one v1.0 was built with, as a fallback for sideloading tools.
-          - flavor: xcode16
-            runner: macos-15
-            suffix: "-xcode16"
-    runs-on: ${{ matrix.runner }}
+    # GitHub's Xcode 27 runner. From iOS 27 the TV only gets its own screen (instead of mirroring the phone) when the
+    # app registers it in code (see PhoneHostingController), and that call needs the iOS 27 SDK, so Xcode 27.
+    runs-on: xcode-27
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -33,15 +23,9 @@ jobs:
       - name: Select Xcode
         run: |
           ls -d /Applications/Xcode*.app || true
-          if [ "${{ matrix.flavor }}" = "latest" ]; then
-            # Pinned on purpose: an Xcode 27 build (iOS 27 SDK) stops creating the TV scene unless the app also
-            # calls registerSceneAccessory(.externalNonInteractive(...)), so the TV would go back to mirroring.
-            # Move this pin only together with that change. Fail loudly if the runner no longer has it.
-            PICK=/Applications/Xcode_26.6.0.app
-            test -d "$PICK" || { echo "Pinned $PICK is missing on this runner"; exit 1; }
-          else
-            PICK=$(ls -d /Applications/Xcode_16*.app | grep -v -i beta | sort -V | tail -1)
-          fi
+          # Pinned, so a runner image update can't change the build. Fail loudly if the runner no longer has it.
+          PICK=/Applications/Xcode_27.2.0.app
+          test -d "$PICK" || { echo "Pinned $PICK is missing on this runner"; exit 1; }
           echo "Using $PICK"
           sudo xcode-select -s "$PICK/Contents/Developer"
           xcodebuild -version
@@ -74,6 +58,10 @@ jobs:
           test -x build/Build/Products/Release-iphoneos/JomSnap.app/JomSnap
           # The face-recognition model must be compiled into the app, or profiles silently stop matching.
           test -d build/Build/Products/Release-iphoneos/JomSnap.app/FaceEmbedder.mlmodelc
+          # iOS 26 and earlier find the TV screen through this Info.plist entry; without it they mirror the phone.
+          PLIST=build/Build/Products/Release-iphoneos/JomSnap.app/Info.plist
+          plutil -p "$PLIST" | grep -q UIWindowSceneSessionRoleExternalDisplayNonInteractive
+          plutil -p "$PLIST" | grep -E '"(DTSDKName|DTXcode|MinimumOSVersion)"' || true
 
       - name: Show compile errors
         if: failure()
@@ -87,7 +75,7 @@ jobs:
           codesign -dv "$APP" 2>&1 | head -5
           mkdir -p out/Payload
           cp -R "$APP" out/Payload/
-          NAME="JomSnap-v${VERSION}${{ matrix.suffix }}.ipa"
+          NAME="JomSnap-v${VERSION}.ipa"
           (cd out && zip -qry "$NAME" Payload)
           echo "IPA_NAME=$NAME" >> "$GITHUB_ENV"
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
@@ -96,7 +84,7 @@ jobs:
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ipa-${{ matrix.flavor }}
+          name: ipa
           path: out/${{ env.IPA_NAME }}
           if-no-files-found: error
 
@@ -114,10 +102,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           ls -la dist
-          MAIN=$(ls dist/*.ipa | grep -v xcode16 | head -1)
+          MAIN=$(ls dist/*.ipa | head -1)
           VERSION=$(basename "$MAIN" .ipa | sed -E 's/JomSnap-v//')
           TAG="v${VERSION}"
-          NOTES="IPA for sideloading (ad-hoc signed; Sideloadly, AltStore, SideStore or LiveContainer re-sign it with your Apple ID). If the main IPA won't open in your sideloading tool, try the -xcode16 one. Built from ${GITHUB_SHA::7}."
+          NOTES="IPA for sideloading (ad-hoc signed; Sideloadly, AltStore, SideStore or LiveContainer re-sign it with your Apple ID). Built with Xcode 27.2 from ${GITHUB_SHA::7}."
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/*.ipa --clobber
             gh release edit "$TAG" --notes "$NOTES"
