@@ -69,12 +69,16 @@ final class PhoneHostingController: FullScreenHostingController<PhoneRootView> {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        // The IPA is always built with Xcode 27. The simulator screenshot job may use Xcode 26 (no iOS 27 SDK)
+        // and sets SDK_BEFORE_IOS27 to leave this out; the simulator has no AirPlay anyway.
+        #if !SDK_BEFORE_IOS27
         if #available(iOS 27.0, *) {
             let config = UISceneConfiguration(name: "TV", sessionRole: .windowExternalDisplayNonInteractive)
             config.delegateClass = ExternalSceneDelegate.self
             tvRegistration = registerSceneAccessory(UISceneAccessory.externalNonInteractive(sceneConfiguration: config))
             NSLog("JomSnap TV: registered the TV screen as a scene accessory (iOS 27)")
         }
+        #endif
     }
 }
 

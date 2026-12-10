@@ -16,15 +16,17 @@ permissions:
 jobs:
   shots:
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[shots]')
-    # Same runner and pinned Xcode as the IPA build (see build-ipa.yml), so this also checks that the build compiles.
-    runs-on: xcode-27
+    # GitHub's Xcode 27 machines sometimes never pick a job up, so the screenshots use macos-26 and Xcode 26.6.
+    # SDK_BEFORE_IOS27 leaves out the one iOS 27 call (the TV scene accessory; the simulator has no AirPlay).
+    # The xcode27 job below checks that everything compiles with the IPA build's Xcode.
+    runs-on: macos-26
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
       - name: Select Xcode
         run: |
-          PICK=/Applications/Xcode_27.2.0.app
+          PICK=/Applications/Xcode_26.6.0.app
           test -d "$PICK" || { echo "Pinned $PICK is missing on this runner"; exit 1; }
           echo "Using $PICK"
           sudo xcode-select -s "$PICK/Contents/Developer"
@@ -65,6 +67,7 @@ jobs:
             -destination "id=$SIM" \
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO \
+            OTHER_SWIFT_FLAGS='$(inherited) -DSDK_BEFORE_IOS27' \
             build > build.log 2>&1 || { grep -E "error:" -A3 build.log | head -200; echo "BUILD FAILED"; exit 1; }
           grep -E "\*\* BUILD (SUCCEEDED|FAILED)" build.log || true
           test -x build/Build/Products/Debug-iphonesimulator/JomSnap.app/JomSnap
@@ -127,3 +130,35 @@ jobs:
         with:
           name: screenshots
           path: shots/
+
+  xcode27:
+    # Compile check with the IPA build's runner and Xcode (no screenshots, no IPA).
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[shots]')
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          PICK=/Applications/Xcode_27.2.0.app
+          test -d "$PICK" || { echo "Pinned $PICK is missing on this runner"; exit 1; }
+          sudo xcode-select -s "$PICK/Contents/Developer"
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        timeout-minutes: 5
+        run: |
+          curl -fsSL -o /tmp/xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.49.0/xcodegen.zip
+          unzip -q /tmp/xcodegen.zip -d /tmp/xcodegen
+          echo "/tmp/xcodegen/xcodegen/bin" >> "$GITHUB_PATH"
+
+      - name: Build for a device (Release, unsigned)
+        run: |
+          xcodegen generate
+          set -o pipefail
+          xcodebuild -project JomSnap.xcodeproj -scheme JomSnap -configuration Release -sdk iphoneos \
+            -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build > build.log 2>&1 || { grep -E "error:" -A3 build.log | head -200; echo "BUILD FAILED"; exit 1; }
+          test -x build/Build/Products/Release-iphoneos/JomSnap.app/JomSnap

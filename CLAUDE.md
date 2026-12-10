@@ -16,7 +16,8 @@ More than one Claude account works on this repo. Read `docs/HANDOFF.md` first, a
 
 ## Building
 - The project is generated: `xcodegen generate` turns `project.yml` into `JomSnap.xcodeproj`, which is not committed. Info.plist keys live in `project.yml`.
-- Both workflows run on GitHub's `xcode-27` runner and pin Xcode 27.2 and XcodeGen 2.49.0, so a runner image update can't change the build. Xcode 27 (the iOS 27 SDK) is needed for the TV screen: from iOS 27, AirPlay only gets its own screen when `PhoneHostingController` registers it with `registerSceneAccessory`; without it iOS mirrors the phone. Keep the Info.plist scene entry too, for iOS 26 and earlier.
+- The IPA build runs on GitHub's `xcode-27` runner and pins Xcode 27.2 and XcodeGen 2.49.0, so a runner image update can't change the build. Xcode 27 (the iOS 27 SDK) is needed for the TV screen: from iOS 27, AirPlay only gets its own screen when `PhoneHostingController` registers it with `registerSceneAccessory`; without it iOS mirrors the phone. Keep the Info.plist scene entry too, for iOS 26 and earlier.
+- GitHub's `xcode-27` machines sometimes never pick a job up (cancelled after 15 minutes: "not acquired by Runner of type hosted"). So the screenshot job runs on `macos-26` with Xcode 26.6 and the `SDK_BEFORE_IOS27` flag (it leaves out the iOS 27 call), and a separate `xcode27` job in the same workflow compile-checks with Xcode 27.2.
 - There is no Mac or Swift toolchain in Claude's cloud container. Compile errors only show up in the GitHub Actions build. To check Swift syntax there, a tree-sitter parse catches syntax errors but not type errors.
 - There are no unit tests yet.
 - To show Kelvin real screens without a device, run `.github/workflows/screenshots.yml` (simulator, Debug, no IPA or release; a pushed commit message containing `[shots]` also starts it). It also records short Dodge & Grab clips (the `dodge` demo scene).
