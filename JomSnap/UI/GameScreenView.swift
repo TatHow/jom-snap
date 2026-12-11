@@ -247,7 +247,7 @@ struct GameCanvas: View {
         if [Phase.telegraph, .live, .snapshot, .reveal].contains(engine.phase) {
             VStack(spacing: 0) {
                 topBar
-                if !engine.banner.isEmpty && !(quietLive && engine.elapsed > 1.2) {
+                if !engine.banner.isEmpty && !bannerDone {
                     PillBanner(text: engine.banner, size: (engine.phase == .live ? 64 : 38) * scale,
                                fill: engine.phase == .live ? LinearGradient(colors: engine.mode.kind.colors, startPoint: .leading, endPoint: .trailing) : Theme.sky)
                         // Pulses up to full size and no further, and stays straight, so the text stays sharp.
@@ -267,9 +267,14 @@ struct GameCanvas: View {
         }
     }
 
-    /// Dodge & Grab keeps the middle of the screen clear while playing: boxes and stars can be anywhere, and
-    /// the big banner in front of one hid it. Its banner goes a moment into the round.
-    private var quietLive: Bool { engine.phase == .live && engine.mode.quietLiveHUD }
+    /// While playing, the big banner says its piece and then goes, so it never hides the game: it covered Boss
+    /// Battle's boss and the top of Hole in the Wall's holes (Kelvin, 2026-12-11: "Go!" blocked the view).
+    /// A new call mid-round ("SWAP!", "NO PEEKING!") shows again. Games with things flying everywhere (Dodge &
+    /// Grab) clear it sooner.
+    private var bannerDone: Bool {
+        guard engine.phase == .live else { return false }
+        return engine.clock - engine.bannerAt > (engine.mode.quietLiveHUD ? 1.2 : 2.0)
+    }
 
     private var topBar: some View {
         topBarLayout {
@@ -438,6 +443,8 @@ struct PlayerTagsLayer: View {
     @ObservedObject var engine: GameEngine
     let size: CGSize
     let scale: CGFloat
+    /// The part of the camera world on the screen.
+    @Environment(\.visibleWorld) private var onScreen
 
     private var visible: Bool { [Phase.identify, .setup, .modeIntro, .telegraph, .live, .results].contains(engine.phase) }
 
@@ -482,9 +489,13 @@ struct PlayerTagsLayer: View {
     }
 
     private func tagPoint(_ head: CGPoint, pose: Pose?) -> CGPoint {
-        // Above the head by about a head's height, kept on screen.
+        // Above the head by about a head's height, kept on the screen: a screen wider than the camera (the
+        // phone, the Duo) crops the top of the camera world, and tags up there were cut off.
         let lift = max(70 * scale, (pose?.height ?? 0.5) * size.height * 0.16)
-        return CGPoint(x: head.x * size.width, y: max(46 * scale, head.y * size.height - lift))
+        let top = onScreen.minY * size.height + 60 * scale
+        let left = onScreen.minX * size.width + 50 * scale
+        let right = max(left, onScreen.maxX * size.width - 50 * scale)
+        return CGPoint(x: min(max(head.x * size.width, left), right), y: max(top, head.y * size.height - lift))
     }
 }
 

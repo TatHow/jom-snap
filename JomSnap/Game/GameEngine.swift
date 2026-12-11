@@ -40,7 +40,11 @@ final class GameEngine: ObservableObject {
     @Published private(set) var clock: Double = CACurrentMediaTime()
     @Published private(set) var players: [Player] = []
     @Published private(set) var items: [DrawItem] = []
-    @Published private(set) var banner = ""
+    @Published private(set) var banner = "" {
+        didSet { if banner != oldValue { bannerAt = CACurrentMediaTime() } }
+    }
+    /// When the banner last changed. While playing, a banner says its piece and then gets out of the way.
+    private(set) var bannerAt: Double = 0
     @Published private(set) var hint = ""
     @Published private(set) var snapshot: Snapshot?
     @Published private(set) var snapshots: [Snapshot] = []
@@ -301,7 +305,8 @@ final class GameEngine: ObservableObject {
             if elapsed >= phaseDuration {
                 enter(.live)
                 banner = mode.banner(phase: .live)
-                if settings.announcer { SoundFX.shared.say("Go!") }
+                // Statue Tag's players are dancing already: its watchers and sounds say when to freeze.
+                if settings.announcer && mode.kind != .statueTag { SoundFX.shared.say("Go!") }
             }
         case .live:
             mode.tick(phase: .live, elapsed: elapsed, players: activePlayers)

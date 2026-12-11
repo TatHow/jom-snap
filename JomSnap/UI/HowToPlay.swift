@@ -173,7 +173,7 @@ struct ModeIntroCard: View {
     /// Panel width: three across, on any screen.
     private var side: CGFloat {
         let room = size.width - 60 * scale - 2 * 18 * scale
-        return min((portrait ? 230 : 300) * scale, room / 3)
+        return min((portrait ? 230 : 280) * scale, room / 3)
     }
 
     private var panels: some View {
@@ -241,7 +241,7 @@ struct HowToPanelView: View {
             Spacer(minLength: 0)
         }
         .padding(.top, 14 * scale).padding(.horizontal, 12 * scale).padding(.bottom, 12 * scale)
-        .frame(width: side, height: side * 1.18)
+        .frame(width: side, height: side * 1.3)
         .partyCard(radius: 30 * scale, scale: scale)
         .overlay(alignment: .topLeading) {
             Text("\(number)")

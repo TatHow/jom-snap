@@ -1864,7 +1864,7 @@ final class BossBattleMode: GameMode {
             r.streakEligible = true
             r.hitPoints = Judge.points(bonk, pose)
             r.delta = punch + Judge.dodgePoints(bonk, outOf: 4)
-            let blast = Judge.Toucher(name: "The \(look.name.lowercased())'s lightning", verb: "zapped", art: look.sprite)
+            let blast = Judge.Toucher(name: "Lightning", verb: "zapped", art: look.sprite)
             r.lines = (punch > 0 ? [punchLine] : []) + Judge.dodgeLines(Dictionary(uniqueKeysWithValues: bonk.map { ($0, blast) }), outOf: 4, clean: "Dodged the lightning", base: "Lightning dodge")
             r.clean = bonk.isEmpty && !hits.isEmpty
             if beaten {
