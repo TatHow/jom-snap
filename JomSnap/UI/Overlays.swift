@@ -103,15 +103,15 @@ struct StageTile: View {
                 .padding(.horizontal, 12 * scale).padding(.vertical, 2 * scale)
                 .background(Capsule().fill(Color.white))
                 .padding(.top, 8 * scale)
-            // The world's picture: a rendered Kenney model (CC0).
+            // The world's picture: a rendered Kenney model (CC0), as big as the tile leaves room for.
             Image(stage.art)
                 .resizable()
                 .interpolation(.high)
                 .scaledToFit()
-                .frame(width: 58 * scale, height: 58 * scale)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.horizontal, 10 * scale)
                 .shadow(color: Theme.navy.opacity(0.35), radius: 0, x: 0, y: 3 * scale)
                 .offset(y: hovered ? CGFloat(sin(time * 4)) * 4 * scale : 0)
-            Spacer(minLength: 0)
             Text(stage.title)
                 .font(Theme.font(19 * scale, .black)).foregroundStyle(.white)
                 .outlined(Theme.navy.opacity(0.6), width: 1.5 * scale)

@@ -223,7 +223,7 @@ struct StagingOverlay: View {
             }
 
             arrow(-1)
-            arrow(1)
+            if engine.menuHasPages { arrow(1) }
 
             TeamStrip(players: engine.players, clock: engine.clock, scale: scale)
                 .frame(width: size.width)

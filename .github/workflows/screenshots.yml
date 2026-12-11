@@ -118,37 +118,34 @@ jobs:
           shot 11-results-portrait results YES 11
           shot 15-crashlog-landscape crashlog NO 8
           shot 16-crashlog-portrait crashlog YES 8
-          # 1.12: stage pickers, and a round of every game (played the TV way) at a stage that shows its art.
-          # gshot <name> <scene> <game> <0-based stage> <seconds to the first picture> <seconds more to a second, 0 = none>
+          # 1.12: stage pickers, a get-ready card, and a round of every game (played the TV way) at a stage that
+          # shows its art. The game scene holds round 1 half way through its live part, so the picture is taken mid-play
+          # however long the launch takes. gshot <name> <scene> <game> <0-based stage> <seconds to wait>
           gshot() {
             xcrun simctl terminate "$SIM" "$BID" 2>/dev/null || true
             xcrun simctl launch "$SIM" "$BID" -JomSnapDemo "$2" -JomSnapDemoPortrait NO -JomSnapDemoAspect 0 \
-              -JomSnapDemoMode "$3" -JomSnapDemoStage "$4" -JomSnapDemoRound 0
+              -JomSnapDemoMode "$3" -JomSnapDemoStage "$4" -JomSnapDemoRound 0 -JomSnapDemoFreeze 0.5
             sleep "$5"
             xcrun simctl io "$SIM" screenshot "shots/$1.png" && sips -r 270 "shots/$1.png" >/dev/null
-            if [ "$6" != "0" ]; then
-              sleep "$6"
-              xcrun simctl io "$SIM" screenshot "shots/$1-b.png" && sips -r 270 "shots/$1-b.png" >/dev/null
-            fi
           }
-          gshot 23-stages-statue stages statueTag 0 9 0
-          gshot 24-stages-rocket stages rocketPump 0 9 0
-          gshot 25-intro-boss game bossBattle 8 4 0
-          gshot 30-dodge game boxDodge 6 7 3
-          gshot 31-wall game holeInWall 4 7 3
-          gshot 32-statue game statueTag 2 7 3
-          gshot 33-faces game funnyFaces 3 7 3
-          gshot 34-laser game laserGrid 5 7 3
-          gshot 35-mirror game mirrorMe 6 7 3
-          gshot 36-paint game paintSplat 4 7 3
-          gshot 37-potato game hotPotato 4 7 3
-          gshot 38-band game rubberBand 4 7 3
-          gshot 39-team game teamShape 2 7 3
-          gshot 40-rhythm game rhythmDodge 6 7 3
-          gshot 41-boss game bossBattle 8 7 3
-          gshot 42-save game superSave 2 7 3
-          gshot 43-pals game popUpPals 4 7 3
-          gshot 44-rocket game rocketPump 0 7 3
+          gshot 23-stages-statue stages statueTag 0 9
+          gshot 24-stages-rocket stages rocketPump 0 9
+          gshot 25-intro-boss intro bossBattle 8 9
+          gshot 30-dodge game boxDodge 6 16
+          gshot 31-wall game holeInWall 4 16
+          gshot 32-statue game statueTag 2 16
+          gshot 33-faces game funnyFaces 3 16
+          gshot 34-laser game laserGrid 5 16
+          gshot 35-mirror game mirrorMe 6 16
+          gshot 36-paint game paintSplat 4 16
+          gshot 37-potato game hotPotato 4 16
+          gshot 38-band game rubberBand 4 16
+          gshot 39-team game teamShape 2 16
+          gshot 40-rhythm game rhythmDodge 6 16
+          gshot 41-boss game bossBattle 8 16
+          gshot 42-save game superSave 2 16
+          gshot 43-pals game popUpPals 4 16
+          gshot 44-rocket game rocketPump 0 16
           if [ "$QUICK" = "true" ]; then ls -la shots; exit 0; fi
           # Crash on purpose, then reopen Settings: the game's own log should hold the crash and its date.
           xcrun simctl terminate "$SIM" "$BID" 2>/dev/null || true

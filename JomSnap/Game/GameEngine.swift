@@ -231,6 +231,15 @@ final class GameEngine: ObservableObject {
     private func tick() {
         let now = CACurrentMediaTime()
         clock = now
+        #if DEBUG
+        // Screenshot demo: hold the round part way through its live part, so a picture taken any time later
+        // shows the game being played (the simulator's launch times vary too much to time a picture).
+        if ScreenshotDemo.freeze > 0, phase == .live, now - phaseStart > ScreenshotDemo.freeze * phaseDuration {
+            phaseStart = now - ScreenshotDemo.freeze * phaseDuration
+        }
+        // The intro scene leaves the get-ready card up.
+        if ScreenshotDemo.scene == "intro", phase == .modeIntro, now - phaseStart > 2 { phaseStart = now - 2 }
+        #endif
         syncPlayers(now: now)
         if flash > 0 { flash = max(0, flash - 0.06) }
         // Before the pause check: players who walked off during a pause must be found again to resume.
@@ -1140,6 +1149,9 @@ final class GameEngine: ObservableObject {
 
     /// Everything on the current list (games, or a game's stages), across all pages.
     var menuTotal: Int { showingStages ? GameStage.count : MenuPages.all.count }
+    /// More than one page: the right arrow only shows (and works) then. A game's 10 stages fit on one
+    /// landscape page.
+    var menuHasPages: Bool { MenuPages.pageCount(menuTotal, portrait: portraitLayout) > 1 }
     /// What's on the current page, as indexes into that list.
     var menuRange: Range<Int> { MenuPages.range(menuPage, total: menuTotal, portrait: portraitLayout) }
     private var menuCount: Int { menuRange.count }
@@ -1176,7 +1188,7 @@ final class GameEngine: ObservableObject {
         var arrow: Int?
         if idx == nil {
             if MenuLayout.arrowRect(-1, portrait: portrait).contains(c) { arrow = -1 }
-            else if MenuLayout.arrowRect(1, portrait: portrait).contains(c) { arrow = 1 }
+            else if menuHasPages && MenuLayout.arrowRect(1, portrait: portrait).contains(c) { arrow = 1 }
         }
         guard hoverPicked(tile: idx, arrow: arrow, now: now) else { return }
         if let idx { pickTile(idx) } else if let arrow { turnPage(arrow) }
@@ -1640,10 +1652,10 @@ final class GameEngine: ObservableObject {
 // MARK: - Screenshot demo (Debug builds only)
 
 /// Lets the simulator screenshot job show real screens without a camera. Started with the launch argument
-/// `-JomSnapDemo <title|identify|controls|staging|stages|missing|results|players|settings|crashlog|crashtest|dodge|game>`,
+/// `-JomSnapDemo <title|identify|controls|staging|stages|missing|results|players|settings|crashlog|crashtest|dodge|game|intro>`,
 /// `-JomSnapDemoPortrait YES|NO` and optionally `-JomSnapDemoAspect <width / height>`, `-JomSnapDemoRound <0-based round>`
-/// (dodge, game), `-JomSnapDemoMode <ModeKind raw value>` and `-JomSnapDemoStage <0-based stage>` (game, stages).
-/// Never in Release builds.
+/// (dodge, game), `-JomSnapDemoMode <ModeKind raw value>` and `-JomSnapDemoStage <0-based stage>` (game, intro, stages),
+/// `-JomSnapDemoFreeze <0...1>` (game: hold the round that far into its live part). Never in Release builds.
 enum ScreenshotDemo {
     static var scene: String? { UserDefaults.standard.string(forKey: "JomSnapDemo") }
     static var portrait: Bool { UserDefaults.standard.bool(forKey: "JomSnapDemoPortrait") }
@@ -1655,8 +1667,10 @@ enum ScreenshotDemo {
     static var mode: ModeKind { ModeKind(rawValue: UserDefaults.standard.string(forKey: "JomSnapDemoMode") ?? "") ?? .boxDodge }
     /// The stage a game scene plays (0-based).
     static var stage: Int { max(0, min(GameStage.count - 1, UserDefaults.standard.integer(forKey: "JomSnapDemoStage"))) }
-    /// The dodge and game scenes play the TV way: whole bodies, standing back from the camera.
-    static var fullBody: Bool { scene == "dodge" || scene == "game" }
+    /// How far into the live part the game scene holds its round (0 = it plays on).
+    static var freeze: Double { min(0.95, max(0, UserDefaults.standard.double(forKey: "JomSnapDemoFreeze"))) }
+    /// The dodge, game and intro scenes play the TV way: whole bodies, standing back from the camera.
+    static var fullBody: Bool { scene == "dodge" || scene == "game" || scene == "intro" }
 
     /// The phone panel to open on launch, if any.
     static var panel: PanelPage? {
@@ -1695,7 +1709,7 @@ extension GameEngine {
         settings = s
         DispatchQueue.main.async { OrientationLock.refresh() }
         seedDemoProfiles()
-        guard ["identify", "controls", "staging", "stages", "missing", "results", "dodge", "game"].contains(scene) else { return }
+        guard ["identify", "controls", "staging", "stages", "missing", "results", "dodge", "game", "intro"].contains(scene) else { return }
         startIdentify()
         let started = CACurrentMediaTime()
         var named = false
@@ -1724,6 +1738,8 @@ extension GameEngine {
                 if scene == "results" { self.demoResults() }
                 if scene == "dodge" { self.demoGame(GameStage(kind: .boxDodge, index: 3)) }
                 if scene == "game" { self.demoGame(GameStage(kind: ScreenshotDemo.mode, index: ScreenshotDemo.stage)) }
+                // The get-ready card (how to play, the stage and its twist), left up.
+                if scene == "intro" { self.pick(stage: GameStage(kind: ScreenshotDemo.mode, index: ScreenshotDemo.stage)) }
                 if scene == "stages" { self.openStages(ScreenshotDemo.mode) }
             }
         }

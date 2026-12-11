@@ -429,7 +429,7 @@ final class RocketPumpMode: GameMode {
     /// Rocket art (Kenney Space Kit parts, CC0, rendered to PNG), one per world.
     static let rockets = ["RocketA", "RocketB", "RocketA", "RocketB", "RocketA"]
 
-    private struct Tank { var fuel: Double = 0; var lastL: CGFloat?; var lastR: CGFloat?; let h: CGFloat; let spot: CGPoint }
+    private struct Tank { var fuel: Double = 0; var lastL: CGFloat?; var lastR: CGFloat?; let h: CGFloat; let spot: CGPoint; let side: CGFloat }
     private var tanks: [Int: Tank] = [:]
     private var zoneMid: Double = 0.65
     private var zoneHalf: Double = 0.12
@@ -466,9 +466,11 @@ final class RocketPumpMode: GameMode {
             guard let pose = p.pose else { continue }
             let h = Judge.bodyHeight(pose, aspect: aspect, fallback: ctx.unit)
             let head = pose.head ?? pose.center
-            // The rocket stands over its player's head.
-            let spot = CGPoint(x: clamp(head.x, 0.06, 0.94), y: clamp(head.y - h * 0.36, 0.1, 0.8))
-            tanks[p.id] = Tank(h: h, spot: spot)
+            // The rocket stands over its player's head, as big as the room above the head allows: standing back
+            // for the whole body puts heads near the top of the picture. (The drawing is 1.5 sizes tall.)
+            let side = clamp(min(h * 0.34, (head.y - 0.02) / 1.5), 0.1, 0.3)
+            let spot = CGPoint(x: clamp(head.x, 0.06, 0.94), y: clamp(head.y - side * 0.75 - 0.01, 0.02 + side * 0.75, 0.8))
+            tanks[p.id] = Tank(h: h, spot: spot, side: side)
         }
     }
 
@@ -509,7 +511,7 @@ final class RocketPumpMode: GameMode {
             if phase == .frozen {
                 state = tank.fuel >= m - zoneHalf && tank.fuel <= m + zoneHalf ? 1 : (tank.fuel > m + zoneHalf ? 2 : 0)
             }
-            return .rocket(center: tank.spot, size: tank.h * 0.34, fuel: tank.fuel, zoneLo: m - zoneHalf, zoneHi: m + zoneHalf,
+            return .rocket(center: tank.spot, size: tank.side, fuel: tank.fuel, zoneLo: m - zoneHalf, zoneHi: m + zoneHalf,
                            color: id, gauge: gauge, state: state, sprite: sprite)
         }
     }
