@@ -8,7 +8,7 @@ const srv=http.createServer((q,r)=>{const f=path.join(root,decodeURIComponent(q.
   const pg=await b.newPage(); pg.on('console',m=>console.log('page:',m.text()));
   await pg.goto('http://127.0.0.1:8765/render.html'); await pg.waitForFunction('window.ready');
   for(const j of jobs){
-    const url=await pg.evaluate(([u,s,y,p])=>window.renderModel(u,s,y,p),[j.model,j.size||1024,j.yaw??-30,j.pitch??18]);
+    const url=j.parts ? await pg.evaluate(([u,s,y,p])=>window.renderParts(u,s,y,p),[j.parts,j.size||1024,j.yaw??-30,j.pitch??18]) : await pg.evaluate(([u,s,y,p,a,t])=>window.renderModel(u,s,y,p,a,t),[j.model,j.size||1024,j.yaw??-30,j.pitch??18,j.anim??null,j.t??0]);
     fs.writeFileSync(j.out, Buffer.from(url.split(',')[1],'base64')); console.log('ok',j.out);
   }
   await b.close(); srv.close();

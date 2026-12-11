@@ -371,7 +371,7 @@ enum BoxTheme: String, CaseIterable {
         case .jelly: return ["PetBunny", "PetCat", "PetDog", "PetPig", "PetKoala", "PetPanda", "PetMonkey", "PetElephant"]
         case .fruit: return ["FoodWatermelon", "FoodPineapple", "FoodApple", "FoodOrange", "FoodBanana", "FoodLemon", "FoodPear", "FoodCoconut"]
         case .gift: return ["GiftCubeA", "GiftRectA", "GiftRoundA", "GiftCubeB", "GiftRectB", "GiftRoundB", "GiftGingerbread", "GiftSnowman"]
-        case .robot: return ["SpaceAlien", "SpaceAstroA", "SpaceAstroB", "SpaceRover", "SpaceUfoA", "SpaceUfoB", "SpaceUfoC", "SpaceMeteor"]
+        case .robot: return ["SpaceUfoA", "SpaceAstro", "SpaceUfoB", "SpaceMeteor", "SpaceUfoC", "SpaceUfoD"]
         case .monster: return ["SpookyGhost", "SpookySkeleton", "SpookyZombie", "SpookyVampire", "SpookyPumpkin", "SpookyOrc", "SpookyKeeper", "SpookyPumpkinTall"]
         }
     }
@@ -699,9 +699,9 @@ final class BoxDodgeMode: GameMode {
 /// Statue Tag's watcher, one per world: a Kenney model (CC0) seen from behind while it's green (dance!) and from
 /// the front when it turns round (freeze!). Replaces the traffic light drawn in code.
 enum StatueWatcher: Int, CaseIterable {
-    case kid, cow, lion, penguin, alien
+    case kid, cow, lion, penguin, astronaut
 
-    private var name: String { ["Kid", "Cow", "Lion", "Penguin", "Alien"][rawValue] }
+    private var name: String { ["Kid", "Cow", "Lion", "Penguin", "Astro"][rawValue] }
     var front: String { "Watcher\(name)" }
     var back: String { "Watcher\(name)Back" }
 }

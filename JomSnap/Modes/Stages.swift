@@ -83,7 +83,7 @@ enum StageBook {
         case .holeInWall: return ["Brick Lane", "Old Town", "Barn Yard", "Tree House", "Ice Palace",
                                   "Snow Fort", "Castle Gate", "Dragon Keep", "Space Dock", "Robot Works"]
         case .statueTag: return ["Playground", "School Field", "Farm Yard", "Cow Meadow", "Jungle Path",
-                                 "Lion Rock", "Snowy Hill", "Penguin Bay", "Moon Walk", "Alien Garden"]
+                                 "Lion Rock", "Snowy Hill", "Penguin Bay", "Moon Walk", "Moon Garden"]
         case .funnyFaces: return ["Selfie Studio", "Photo Booth", "Clown School", "Circus Tent", "Monster Mash",
                                   "Spooky Mirror", "Pirate Cove", "Treasure Ship", "Space Cadet", "Star Show"]
         case .laserGrid: return ["Neon Club", "Disco Hall", "Bank Vault", "Gold Room", "Jungle Temple",
@@ -101,11 +101,11 @@ enum StageBook {
         case .rhythmDodge: return ["Beat Street", "Drum Alley", "Crate Club", "Box Bash", "Candy Disco",
                                    "Sugar Rush", "Ice Rink", "Frost Beat", "Space Rave", "Galaxy Drop"]
         case .bossBattle: return ["Haunted House", "Ghost Hall", "Bone Yard", "Skull Hill", "Zombie Swamp",
-                                  "Mud Bog", "Vampire Castle", "Bat Tower", "Mothership", "Alien Throne"]
+                                  "Mud Bog", "Vampire Castle", "Bat Tower", "Mothership", "Saucer Throne"]
         case .superSave: return ["Park Pitch", "Town Field", "Beach Day", "Surf Cup", "Snow Day",
                                  "Ice Rink Cup", "Fruit Fight", "Market Mayhem", "Meteor Shower", "Planet Cup"]
         case .popUpPals: return ["Garden", "Flower Bed", "Farm", "Barn", "Jungle",
-                                 "Treetops", "Seaside", "Coral Reef", "Moon Base", "Alien Hive"]
+                                 "Treetops", "Seaside", "Coral Reef", "Moon Base", "Saucer Hive"]
         case .rocketPump: return ["Launch Pad", "Test Field", "Desert Base", "Canyon Pad", "Ice Moon",
                                   "Frost Pad", "Volcano Base", "Lava Pad", "Deep Space", "Black Hole"]
         }

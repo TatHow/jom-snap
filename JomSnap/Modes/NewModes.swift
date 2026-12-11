@@ -242,7 +242,7 @@ struct PalLook {
             ["PetCow", "PetPig", "PetHog", "PetDog"],
             ["PetMonkey", "PetTiger", "PetParrot", "PetGiraffe"],
             ["PetCrab", "PetFish", "PetPenguin", "PetPolar"],
-            ["SpaceAlien", "SpaceAstroA", "SpaceAstroB", "SpaceUfoA"],
+            ["SpaceUfoA", "SpaceAstro", "SpaceUfoB", "SpaceUfoC"],
         ]
         return names[max(0, min(4, w))].map { PalLook(sprite: $0) }
     }

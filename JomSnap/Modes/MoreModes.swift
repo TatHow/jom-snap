@@ -1350,7 +1350,7 @@ final class RhythmDodgeMode: GameMode {
     var hidesCountdown: Bool { true }
 
     /// What slams down, one per world: Kenney models (CC0) rendered to PNG.
-    static let crates = ["ItemCrate", "ItemCrateStrong", "GiftCubeB", "IceBlock", "SpaceBarrel"]
+    static let crates = ["ItemCrate", "ItemCrateStrong", "GiftCubeB", "IceBlock", "SpaceCrate"]
 
     /// One slam: when it lands (in beats; x.5 is off the beat) and which lanes it fills.
     private struct Slam { let at: Double; let lanes: [Int] }
@@ -1491,10 +1491,10 @@ final class RhythmDodgeMode: GameMode {
 
 /// The boss of each world: Kenney models (CC0) rendered to PNG.
 enum BossLook: Int, CaseIterable {
-    case ghost, skeleton, zombie, vampire, alien
+    case ghost, skeleton, zombie, vampire, ufo
 
-    var sprite: String { ["SpookyGhost", "SpookySkeleton", "SpookyZombie", "SpookyVampire", "SpaceAlien"][rawValue] }
-    var name: String { ["Ghost", "Skeleton", "Zombie", "Vampire", "Alien"][rawValue] }
+    var sprite: String { ["SpookyGhost", "SpookySkeleton", "SpookyZombie", "SpookyVampire", "SpaceUfoD"][rawValue] }
+    var name: String { ["Ghost", "Skeleton", "Zombie", "Vampire", "UFO"][rawValue] }
 }
 
 final class BossBattleMode: GameMode {

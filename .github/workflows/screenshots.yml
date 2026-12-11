@@ -74,7 +74,7 @@ jobs:
 
       - name: Take screenshots
         # The crash log shots and the crash test add about three minutes to the Dodge & Grab clips.
-        timeout-minutes: 18
+        timeout-minutes: 25
         # A commit message with [quick] skips the crash test and the Dodge & Grab clips (about 6 minutes).
         env:
           QUICK: ${{ contains(github.event.head_commit.message, '[quick]') }}
@@ -118,6 +118,37 @@ jobs:
           shot 11-results-portrait results YES 11
           shot 15-crashlog-landscape crashlog NO 8
           shot 16-crashlog-portrait crashlog YES 8
+          # 1.12: stage pickers, and a round of every game (played the TV way) at a stage that shows its art.
+          # gshot <name> <scene> <game> <0-based stage> <seconds to the first picture> <seconds more to a second, 0 = none>
+          gshot() {
+            xcrun simctl terminate "$SIM" "$BID" 2>/dev/null || true
+            xcrun simctl launch "$SIM" "$BID" -JomSnapDemo "$2" -JomSnapDemoPortrait NO -JomSnapDemoAspect 0 \
+              -JomSnapDemoMode "$3" -JomSnapDemoStage "$4" -JomSnapDemoRound 0
+            sleep "$5"
+            xcrun simctl io "$SIM" screenshot "shots/$1.png" && sips -r 270 "shots/$1.png" >/dev/null
+            if [ "$6" != "0" ]; then
+              sleep "$6"
+              xcrun simctl io "$SIM" screenshot "shots/$1-b.png" && sips -r 270 "shots/$1-b.png" >/dev/null
+            fi
+          }
+          gshot 23-stages-statue stages statueTag 0 9 0
+          gshot 24-stages-rocket stages rocketPump 0 9 0
+          gshot 25-intro-boss game bossBattle 8 4 0
+          gshot 30-dodge game boxDodge 6 7 3
+          gshot 31-wall game holeInWall 4 7 3
+          gshot 32-statue game statueTag 2 7 3
+          gshot 33-faces game funnyFaces 3 7 3
+          gshot 34-laser game laserGrid 5 7 3
+          gshot 35-mirror game mirrorMe 6 7 3
+          gshot 36-paint game paintSplat 4 7 3
+          gshot 37-potato game hotPotato 4 7 3
+          gshot 38-band game rubberBand 4 7 3
+          gshot 39-team game teamShape 2 7 3
+          gshot 40-rhythm game rhythmDodge 6 7 3
+          gshot 41-boss game bossBattle 8 7 3
+          gshot 42-save game superSave 2 7 3
+          gshot 43-pals game popUpPals 4 7 3
+          gshot 44-rocket game rocketPump 0 7 3
           if [ "$QUICK" = "true" ]; then ls -la shots; exit 0; fi
           # Crash on purpose, then reopen Settings: the game's own log should hold the crash and its date.
           xcrun simctl terminate "$SIM" "$BID" 2>/dev/null || true
