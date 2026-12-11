@@ -320,7 +320,10 @@ final class GameEngine: ObservableObject {
         phaseStart = CACurrentMediaTime()
         clock = phaseStart
         lastTickSecond = -1
-        if p == .results || p == .setup || p == .identify { resetPointer() }
+        if p == .results || p == .setup || p == .identify {
+            resetPointer()
+            pointerNeedsRelease = true
+        }
         updateMusic()
     }
 
@@ -1057,6 +1060,10 @@ final class GameEngine: ObservableObject {
     private var menuHoverStart: Double = 0
     private var ownerActiveAt: Double = 0
     private var smoothCursor: CGPoint?
+    /// Set when a screen with hand-picked tiles opens: the hand has to come off the tiles once before it can
+    /// pick anything. "Let's play!" and the results screen's "Pick a game" sit where the middle game tile
+    /// appears next, so a hand still held there would otherwise go on to pick that game.
+    private var pointerNeedsRelease = false
 
     /// Back to the staging screen (game picker) with the players still in frame.
     func openMenu() {
@@ -1086,6 +1093,8 @@ final class GameEngine: ObservableObject {
         menuHover = nil
         menuHoverProgress = 0
         menuHoverStart = clock
+        // The stage tiles appear where the game tiles were: no picking a stage with the hand still there.
+        pointerNeedsRelease = true
     }
 
     func closeStages() {
@@ -1093,6 +1102,7 @@ final class GameEngine: ObservableObject {
         menuPage = 0
         menuHover = nil
         menuHoverProgress = 0
+        pointerNeedsRelease = true
     }
 
     func pick(stage: BoxStage) {
@@ -1186,6 +1196,13 @@ final class GameEngine: ObservableObject {
     /// Hover timing for the staging and results screens: true once the hand has stayed on the same tile or
     /// arrow for the hold time.
     private func hoverPicked(tile idx: Int?, arrow: Int?, now: Double) -> Bool {
+        if pointerNeedsRelease {
+            if idx == nil && arrow == nil { pointerNeedsRelease = false }
+            if menuHover != nil { menuHover = nil }
+            if menuArrow != nil { menuArrow = nil }
+            if menuHoverProgress != 0 { menuHoverProgress = 0 }
+            return false
+        }
         if idx != menuHover || arrow != menuArrow {
             menuHover = idx
             menuArrow = arrow

@@ -548,7 +548,12 @@ struct WhosWhoCard: View {
                 ThemeRow(label: p.profileName ?? "Not playing", detail: engine.manualProfiles.contains(p.id) ? "Set by hand" : nil) {
                     HStack(spacing: 6) {
                         if engine.mainPlayer?.id == p.id { Image(systemName: "crown.fill").foregroundStyle(Theme.sun) }
-                        AvatarView(player: p, size: 44)
+                        if p.profileID != nil {
+                            AvatarView(player: p, size: 44)
+                        } else {
+                            // Grey "?", like the tag over their head: not a player.
+                            UnknownBubble(size: 44)
+                        }
                     }
                 }
                 .contentShape(Rectangle())

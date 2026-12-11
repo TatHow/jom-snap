@@ -517,12 +517,7 @@ struct UnknownTag: View {
 
     var body: some View {
         VStack(spacing: 2 * scale) {
-            Text("?")
-                .font(Theme.font(34 * scale, .black))
-                .foregroundStyle(.white)
-                .frame(width: 58 * scale, height: 58 * scale)
-                .background(Circle().fill(Color.gray.opacity(0.55)))
-                .overlay(Circle().stroke(Color.white, lineWidth: 4 * scale))
+            UnknownBubble(size: 58 * scale)
             Text(text)
                 .font(Theme.font(15 * scale, .black))
                 .foregroundStyle(.white)
@@ -532,5 +527,19 @@ struct UnknownTag: View {
                 .background(Capsule().fill(Color.gray.opacity(0.85)))
         }
         .shadow(color: Theme.navy.opacity(0.4), radius: 0, x: 0, y: 3 * scale)
+    }
+}
+
+/// A grey circle with a "?": someone who isn't a saved player.
+struct UnknownBubble: View {
+    let size: CGFloat
+
+    var body: some View {
+        Text("?")
+            .font(Theme.font(size * 0.58, .black))
+            .foregroundStyle(.white)
+            .frame(width: size, height: size)
+            .background(Circle().fill(Color.gray.opacity(0.55)))
+            .overlay(Circle().stroke(Color.white, lineWidth: max(2, size * 0.07)))
     }
 }

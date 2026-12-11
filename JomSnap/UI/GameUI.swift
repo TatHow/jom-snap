@@ -268,23 +268,25 @@ struct StagingOverlay: View {
                 .stroke(Theme.sun, style: StrokeStyle(lineWidth: 10 * scale, lineCap: .round))
                 .rotationEffect(.degrees(-90))
                 .padding(-8 * scale)
-            Image(systemName: players ? "person.2.fill" : (back ? "arrow.uturn.backward" : (d < 0 ? "arrowtriangle.backward.fill" : "arrowtriangle.forward.fill")))
-                .font(.system(size: side * (players ? 0.34 : 0.42), weight: .black))
-                .foregroundStyle(.white)
-                .shadow(color: Theme.navy.opacity(0.6), radius: 0, x: 0, y: 3 * scale)
-        }
-        .frame(width: side, height: side)
-        .overlay(alignment: .bottom) {
             if players {
-                Text("Players")
-                    .font(Theme.font(16 * scale, .black))
+                // Inside the circle: on a phone held sideways the camera cutout can sit right under the arrow.
+                VStack(spacing: side * 0.02) {
+                    Image(systemName: "person.2.fill")
+                        .font(.system(size: side * 0.3, weight: .black))
+                    Text("Players")
+                        .font(Theme.font(side * 0.15, .black))
+                        .fixedSize()
+                }
+                .foregroundStyle(.white)
+                .shadow(color: Theme.navy.opacity(0.6), radius: 0, x: 0, y: 2 * scale)
+            } else {
+                Image(systemName: back ? "arrow.uturn.backward" : (d < 0 ? "arrowtriangle.backward.fill" : "arrowtriangle.forward.fill"))
+                    .font(.system(size: side * 0.42, weight: .black))
                     .foregroundStyle(.white)
-                    .fixedSize()
-                    .padding(.horizontal, 10 * scale).padding(.vertical, 3 * scale)
-                    .background(Capsule().fill(Theme.navy.opacity(0.8)))
-                    .offset(y: 16 * scale)
+                    .shadow(color: Theme.navy.opacity(0.6), radius: 0, x: 0, y: 3 * scale)
             }
         }
+        .frame(width: side, height: side)
         .scaleEffect(hovered ? 1 : 1 / 1.1)
         .position(x: r.midX * size.width, y: r.midY * size.height)
         .onTapGesture { engine.turnPage(d) }
@@ -350,18 +352,14 @@ struct IdentifyOverlay: View {
 
             goTile
 
-            TeamSeats(team: team, mainID: engine.mainPlayer?.id, scale: scale)
+            TeamSeats(team: team, mainID: engine.mainPlayer?.id, scale: scale, onAdd: onPlayers,
+                      addTitle: store.profiles.isEmpty ? "Add players" : "New player")
                 .frame(width: size.width)
                 .position(x: size.width / 2, y: size.height - 150 * scale)
 
             HintCard(text: engine.hint, crown: engine.mainPlayer != nil, scale: scale)
                 .frame(width: size.width)
                 .position(x: size.width / 2, y: size.height - 46 * scale)
-
-            if let onPlayers {
-                addButton(onPlayers)
-                    .frame(width: size.width, height: size.height, alignment: portrait ? .topLeading : .topTrailing)
-            }
 
             if let c = engine.menuCursor {
                 HandPointer(color: engine.pointerColor, progress: engine.menuHover != nil ? engine.menuHoverProgress : 0,
@@ -390,31 +388,17 @@ struct IdentifyOverlay: View {
             .position(x: r.midX * size.width, y: r.midY * size.height)
             .onTapGesture { engine.lockPlayers() }
     }
-
-    /// Tabletop mode only: the phone is the screen, so new players can be added from here.
-    private func addButton(_ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 8 * scale) {
-                Image(systemName: "person.crop.circle.badge.plus").font(.system(size: 22 * scale, weight: .black))
-                Text(store.profiles.isEmpty ? "Add players" : "New player").font(Theme.font(18 * scale, .black))
-            }
-            .foregroundStyle(Theme.navy)
-            .padding(.horizontal, 16 * scale).padding(.vertical, 10 * scale)
-            .partyCard(Theme.sun, radius: 22 * scale, scale: scale * 0.6)
-        }
-        .buttonStyle(.plain)
-        // Clear of the gear button (top right) and, upright, of the header.
-        .padding(.top, portrait ? 130 * scale : 96 * scale)
-        .padding(.horizontal, 24 * scale)
-    }
 }
 
 /// The players found on "Who's playing?", in the order they get locked (priority, so colors match), then the
-/// open seats. Four seats: only 4 can play.
+/// open seats. Four seats: only 4 can play. On the phone (tabletop mode) a "New player" card follows them.
 struct TeamSeats: View {
     let team: [Player]
     let mainID: Int?
     let scale: CGFloat
+    /// Phone only (the TV can't be touched): opens the players page, where new players are added.
+    var onAdd: (() -> Void)?
+    var addTitle = "New player"
 
     var body: some View {
         HStack(spacing: 14 * scale) {
@@ -425,7 +409,27 @@ struct TeamSeats: View {
                     openSeat
                 }
             }
+            if let onAdd {
+                Button(action: onAdd) { addCard }.buttonStyle(.plain)
+            }
         }
+    }
+
+    private var addCard: some View {
+        VStack(spacing: 4 * scale) {
+            Image(systemName: "person.crop.circle.badge.plus")
+                .font(.system(size: 38 * scale, weight: .black))
+                .frame(width: 64 * scale, height: 64 * scale)
+            Text(addTitle)
+                .font(Theme.font(17 * scale, .black))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+        }
+        .foregroundStyle(Theme.navy)
+        .frame(width: 128 * scale)
+        .padding(.vertical, 8 * scale)
+        .background(RoundedRectangle(cornerRadius: 24 * scale).fill(Theme.sun.opacity(0.85)))
+        .partyCard(Theme.sun, radius: 24 * scale, scale: scale * 0.6)
     }
 
     private func seat(_ p: Player) -> some View {
