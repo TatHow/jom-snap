@@ -164,7 +164,9 @@ enum PlayerPalette {
 }
 
 struct Player: Identifiable {
-    let id: Int
+    /// The player's slot: 0 to 3 once the players are locked (in priority order), so colors stay steady.
+    /// On the "Who's playing?" screen it is a temporary number for each person in frame.
+    var id: Int
     var avatar: CGImage?
     var avatarQuality: Float = -1
     var score = 0
@@ -179,8 +181,11 @@ struct Player: Identifiable {
     /// Set when face recognition matched a saved profile.
     var profileID: UUID?
     var profileName: String?
+    /// On the "Who's playing?" screen: the slot this player gets when the players are locked, so their
+    /// color doesn't change at that moment.
+    var colorSlot: Int?
 
-    var color: Color { PlayerPalette.color(id) }
+    var color: Color { PlayerPalette.color(colorSlot ?? id) }
     var name: String { profileName ?? "P\(id + 1)" }
 }
 

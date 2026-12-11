@@ -199,6 +199,15 @@ enum MenuLayout {
     }
 }
 
+/// Where "Let's play!" sits on "Who's playing?": one big tile at the top middle, where the game tiles go
+/// later, so any player can reach it with a raised hand (normalized screen coordinates, like MenuLayout).
+enum IdentifyLayout {
+    static func goRect(portrait: Bool = false) -> CGRect {
+        portrait ? CGRect(x: 0.22, y: 0.1, width: 0.56, height: 0.19)
+                 : CGRect(x: 0.37, y: 0.13, width: 0.26, height: 0.29)
+    }
+}
+
 
 enum RoundPhase {
     case telegraph, live, frozen

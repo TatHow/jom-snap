@@ -3,10 +3,12 @@ import AVFoundation
 import Photos
 import Vision
 
-/// `title`: the start screen (camera off). `setup` is the staging screen: the live camera, players matched to
-/// their profiles, and the game picker, all in one place.
+/// `title`: the start screen (camera off). `identify` is "Who's playing?": the live camera, and each person
+/// in frame matched to a saved player by face. Only saved players can play (Kelvin). Leaving it locks the
+/// players. `setup` is the game picker over the live camera, with the players locked: nobody new joins until
+/// "Change players" goes back to `identify`.
 enum Phase: Equatable {
-    case needsCamera, title, setup, modeIntro, telegraph, live, snapshot, reveal, scoreboard, results
+    case needsCamera, title, identify, setup, modeIntro, telegraph, live, snapshot, reveal, scoreboard, results
 
     var inRound: Bool { [Phase.modeIntro, .telegraph, .live, .snapshot, .reveal, .scoreboard].contains(self) }
 }
@@ -31,7 +33,6 @@ final class GameEngine: ObservableObject {
     /// Width / height of the camera image (16:9 normally, 9:16 when rotated a quarter turn).
     @Published private(set) var frameAspect: CGFloat = 16.0 / 9.0
     @Published private(set) var lightLevel: Double = 1
-    @Published private(set) var extraPeople = 0
 
     // Game state
     @Published private(set) var phase: Phase = .title
@@ -83,7 +84,6 @@ final class GameEngine: ObservableObject {
     @Published private(set) var faceTooClose = false
     private var closeBusy = false
     private var lastCloseCheck: Double = 0
-    private var joinSince: Double?
     private var lastTickSecond = -1
     private var judging = false
 
@@ -148,13 +148,13 @@ final class GameEngine: ObservableObject {
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .authorized:
             startCamera()
-            redoSetup()
+            startIdentify()
         case .notDetermined:
             AVCaptureDevice.requestAccess(for: .video) { ok in
                 DispatchQueue.main.async {
                     if ok {
                         self.startCamera()
-                        self.redoSetup()
+                        self.startIdentify()
                     } else {
                         self.enter(.needsCamera)
                     }
@@ -172,6 +172,7 @@ final class GameEngine: ObservableObject {
         snapshot = nil
         tracker.reset()
         players = []
+        refindLooks = [:]
         camera.stop()
         cameraStarted = false
         enter(.title)
@@ -191,13 +192,15 @@ final class GameEngine: ObservableObject {
         liveFrame = image
         if let light { lightLevel = light }
         let now = CACurrentMediaTime()
-        tracker.update(poses: poses, now: now, allowNew: phase == .setup, maxTracks: 4)
-        extraPeople = tracker.unassigned.count
+        // Only "Who's playing?" takes new people (up to 8 at once, so onlookers can't use up the 4 places
+        // before the players are found). After that the players are locked.
+        let identifying = phase == .identify
+        tracker.update(poses: poses, now: now, allowNew: identifying, maxTracks: identifying ? 8 : 4)
     }
 
     private func syncPlayers(now: Double) {
         var list = players
-        if phase == .setup {
+        if phase == .identify {
             tracker.prune(now: now, maxAge: 1.5)
             let ids = Set(tracker.tracks.keys)
             list.removeAll { !ids.contains($0.id) }
@@ -230,6 +233,8 @@ final class GameEngine: ObservableObject {
         clock = now
         syncPlayers(now: now)
         if flash > 0 { flash = max(0, flash - 0.06) }
+        // Before the pause check: players who walked off during a pause must be found again to resume.
+        if playersLocked { refind(now) }
 
         if isPaused {
             if anyFired(.handsUp, hold: 1.0) { resume() }
@@ -254,7 +259,7 @@ final class GameEngine: ObservableObject {
             }
         }
         let midRound = phase == .telegraph || phase == .live
-        if [Phase.modeIntro, .telegraph, .live, .scoreboard].contains(phase), now - lastIdentityScan > 1.2 * heatFactor,
+        if [Phase.setup, .modeIntro, .telegraph, .live, .scoreboard, .results].contains(phase), now - lastIdentityScan > 1.2 * heatFactor,
            !(midRound && Self.scoresAsItGoes.contains(mode.kind)) {
             identityScan(now)
         }
@@ -264,6 +269,8 @@ final class GameEngine: ObservableObject {
             banner = "Camera access needed"
         case .title:
             break
+        case .identify:
+            updateIdentify(now)
         case .setup:
             updateSetup(now)
         case .modeIntro:
@@ -296,7 +303,6 @@ final class GameEngine: ObservableObject {
         case .reveal:
             if elapsed >= phaseDuration { showScoreboard() }
         case .scoreboard:
-            checkJoiners(now)
             if elapsed >= phaseDuration { nextRound() }
         case .results:
             updateResults(now)
@@ -314,7 +320,7 @@ final class GameEngine: ObservableObject {
         phaseStart = CACurrentMediaTime()
         clock = phaseStart
         lastTickSecond = -1
-        if p == .results || p == .setup { resetPointer() }
+        if p == .results || p == .setup || p == .identify { resetPointer() }
         updateMusic()
     }
 
@@ -341,7 +347,7 @@ final class GameEngine: ObservableObject {
         switch phase {
         case .needsCamera, .title:
             track = .title
-        case .setup, .modeIntro:
+        case .identify, .setup, .modeIntro:
             track = .lobby
         case .results:
             track = .results
@@ -385,49 +391,182 @@ final class GameEngine: ObservableObject {
         return min(1, (clock - s.since) / hold)
     }
 
-    // MARK: - Onboarding
+    // MARK: - Who's playing? (identification)
+    //
+    // Kelvin (2026-12-11): players are identified on a screen of their own, before the game picker. Only saved
+    // players can play: someone the game doesn't recognize is never added, and new players are made on the
+    // phone first (Players, New player). Leaving this screen locks the players. From then on nobody new joins,
+    // known or not, until "Change players" comes back here, and a locked player who goes missing is found
+    // again only by face recognition (see `refind`).
 
-    /// The staging screen: keeps matching faces to profiles (every 2 s once each person has a few looks),
-    /// keeps the best portraits, shows hints, and runs the hand pointer over the game tiles.
-    private func updateSetup(_ now: Double) {
-        setBanner("Jom Snap!")
-        // Fast scans (every 0.35 s) only for people whose picture or face data is still improving. Someone who
-        // stands far back or looks away would otherwise keep the fast scan (and FaceNet) running all along.
-        let unsettled = players.filter { !scanSettled($0.id) }
-        let learning = !ProfileStore.shared.profiles.isEmpty && unsettled.contains {
-            !manualProfiles.contains($0.id) && (setupPrints[$0.id]?.count ?? 0) < 3
+    /// Up to 4 saved players found here, highest priority first: the players that get locked. Their slots
+    /// (and so their colors) follow this order.
+    var identifyTeam: [Player] {
+        let found = players.filter { $0.profileID != nil }
+        return Array(found.sorted { a, b in rank(a) != rank(b) ? rank(a) > rank(b) : a.id < b.id }.prefix(4))
+    }
+
+    /// Where a person in frame stands on "Who's playing?".
+    enum Seat { case found, extra, checking, unknown }
+
+    /// found: a saved player who will play. extra: a saved player found when 4 already are. checking: no clear
+    /// look at their face yet. unknown: not a saved player (or set to "Not playing" on the phone).
+    func seat(_ p: Player) -> Seat {
+        if p.profileID != nil { return identifyTeam.contains { $0.id == p.id } ? .found : .extra }
+        if manualProfiles.contains(p.id) || (setupPrints[p.id]?.count ?? 0) >= 3 { return .unknown }
+        return .checking
+    }
+
+    /// "Who's playing?": keeps matching faces to saved players, shows hints, and runs the hand pointer over
+    /// "Let's play!", which locks the players.
+    private func updateIdentify(_ now: Double) {
+        setBanner("Who's playing?")
+        let store = ProfileStore.shared
+        // Fast scans (every 0.35 s) only while someone's face data is still improving. Someone who stands far
+        // back or looks away would otherwise keep the fast scan (and FaceNet) running all along.
+        let learning = !store.profiles.isEmpty && players.contains {
+            !scanSettled($0.id) && !manualProfiles.contains($0.id) && (setupPrints[$0.id]?.count ?? 0) < 3
         }
-        let interval = (learning || unsettled.contains(where: { $0.avatarQuality < 1 }) ? 0.35 : 2.0) * heatFactor
-        if now - lastFaceScan > interval { scanFaces(now) }
-        // Sharp stills: the first few every 3 s, then every 10 s while a guest still has no good picture.
-        let wantsStill = photoCount < 5
-            ? players.contains(where: { $0.avatarQuality < 1.3 }) && now - lastPhotoAt > 3.0
-            : players.contains(where: { $0.profileID == nil && $0.avatarQuality < 1 }) && now - lastPhotoAt > 10.0
-        if !photoBusy && !players.isEmpty && wantsStill {
+        if now - lastFaceScan > (learning ? 0.35 : 2.0) * heatFactor { scanFaces(now) }
+        // Sharp stills give bigger faces than the video, so people standing far back are recognized too:
+        // every 3 s for the first few, then every 8 s, while someone in frame isn't recognized.
+        let unmatched = players.contains { $0.profileID == nil && !manualProfiles.contains($0.id) }
+        if !photoBusy && unmatched && !store.profiles.isEmpty && now - lastPhotoAt > (photoCount < 5 ? 3.0 : 8.0) {
             takePortraitPhoto(now)
         }
-
         if now - lastCloseCheck > 1.0 { checkTooClose(now) }
 
+        // A found player already wears the color their slot will have once the players are locked.
+        let team = identifyTeam
+        for i in players.indices {
+            let slot = team.firstIndex { $0.id == players[i].id }
+            if players[i].colorSlot != slot { players[i].colorSlot = slot }
+        }
+
         // Hints, most important first.
+        let seats = players.map { seat($0) }
         let newHint: String
-        let main = mainPlayer
         if lightLevel < 0.14 {
             newHint = "It's too dark. Turn on a light, and face a window rather than standing against one."
+        } else if store.profiles.isEmpty {
+            newHint = "No saved players yet. Add everyone who wants to play on the phone first: Players, New player."
         } else if faceTooClose {
             newHint = "Too close! Lean back until I can see your shoulders and arms. Then I can tell who you are."
         } else if players.isEmpty {
             newHint = settings.tabletop
-                ? "Sit or stand about 1 to 1.5 m from the phone so your head, shoulders and arms fit."
-                : "Step into the frame, about 2.5 to 3 m (8 to 10 ft) from the phone."
-        } else if extraPeople > 0 && players.count >= 4 {
-            newHint = "Too many people! Only 4 can play. Extra players, please step out."
+                ? "Sit or stand about 1 to 1.5 m from the phone, and look at the camera."
+                : "Step into the frame, 2.5 to 3 m (8 to 10 ft) from the phone, and look at the camera."
+        } else if team.isEmpty {
+            newHint = seats.contains(.checking)
+                ? "Look at the camera so I can see who you are."
+                : "I don't know anyone here. Only saved players can play: add players on the phone first."
+        } else {
+            // Kept short: upright, the hint card only fits about two lines of 50 letters.
+            let who = mainPlayer.map { "\($0.name): " } ?? ""
+            let lead = who + "hold your hand on Let's play! for \(pickHoldText)."
+            let extras = players.filter { seat($0) == .extra }.map(\.name)
+            if !extras.isEmpty {
+                newHint = "Only 4 can play: \(Self.joined(extras)) \(extras.count == 1 ? "sits" : "sit") out. " + lead
+            } else if seats.contains(.unknown) {
+                newHint = "Not a player yet? Add yourself on the phone first. " + lead
+            } else if seats.contains(.checking) {
+                newHint = "Everyone, look at the camera. " + lead
+            } else {
+                newHint = "Everyone here? " + lead
+            }
+        }
+        setHint(newHint)
+
+        // The main player's hand on "Let's play!" locks the players.
+        guard let c = updatePointer(now) else { return }
+        let onGo = !team.isEmpty && IdentifyLayout.goRect(portrait: portraitLayout).contains(c)
+        if hoverPicked(tile: onGo ? 0 : nil, arrow: nil, now: now) { lockPlayers() }
+    }
+
+    /// "Mei", "Mei and Ben", "Mei, Ben and Leo".
+    static func joined(_ names: [String]) -> String {
+        guard names.count > 1 else { return names.first ?? "" }
+        return names.dropLast().joined(separator: ", ") + " and " + names[names.count - 1]
+    }
+
+    /// Ends "Who's playing?": the saved players found here (up to 4, by priority) become the players for the
+    /// game picker and every game after it. Nobody else joins until "Change players".
+    func lockPlayers() {
+        guard phase == .identify else { return }
+        let now = CACurrentMediaTime()
+        let team = identifyTeam.filter { now - $0.lastSeen < 2 }
+        guard !team.isEmpty else {
+            showToast(ProfileStore.shared.profiles.isEmpty ? "Add players on the phone first!" : "Nobody found yet!")
+            return
+        }
+        // Slots 0 to 3 in priority order, the same colors they wore while being found.
+        var map: [Int: Int] = [:]
+        var list: [Player] = []
+        for (slot, p) in team.enumerated() {
+            map[p.id] = slot
+            var q = p
+            q.id = slot
+            q.colorSlot = nil
+            q.isReady = true
+            list.append(q)
+        }
+        tracker.renumber(map)
+        var prints: [Int: [[Float]]] = [:]
+        for (old, new) in map { prints[new] = setupPrints[old] }
+        setupPrints = prints
+        // Kept (renumbered) so a pick made by hand survives a trip back with "Change players".
+        manualProfiles = Set(manualProfiles.compactMap { map[$0] })
+        scanCounts = [:]
+        holds = [:]
+        faceTooClose = false
+        refindLooks = [:]
+        lockCount += 1
+        players = list
+        Diagnostics.log("Players locked: \(list.count)")
+        SoundFX.shared.chime()
+        if settings.announcer { SoundFX.shared.say("Let's play!") }
+        openMenu()
+    }
+
+    /// The players are locked everywhere after "Who's playing?" (the game picker, the games, the results).
+    var playersLocked: Bool { ![Phase.needsCamera, .title, .identify].contains(phase) }
+
+    /// Back to "Who's playing?" from the game picker or the results, to add or swap players. Everyone still
+    /// in frame stays found; anyone new has to be recognized as a saved player again.
+    func changePlayers() {
+        guard playersLocked else { return }
+        isPaused = false
+        items = []
+        snapshot = nil
+        showingStages = false
+        menuPage = 0
+        scanCounts = [:]
+        lastPhotoAt = 0
+        refindLooks = [:]
+        lockCount += 1
+        enter(.identify)
+    }
+
+    // MARK: - The game picker (players locked)
+
+    /// The game picker over the live camera: hints, and the main player's hand over the game tiles.
+    private func updateSetup(_ now: Double) {
+        setBanner("Jom Snap!")
+        let missing = players.filter { now - $0.lastSeen > 2 }.map(\.name)
+        // Shorter next to the "Can't see" part, so the hint still fits.
+        let who = mainPlayer.map { "\($0.name): " } ?? ""
+        let pick = missing.isEmpty
+            ? who + "put your hand on a game and hold it there for \(pickHoldText)."
+            : who + "hold your hand on a game for \(pickHoldText)."
+        let newHint: String
+        if lightLevel < 0.14 {
+            newHint = "It's too dark. Turn on a light, and face a window rather than standing against one."
+        } else if !missing.isEmpty {
+            newHint = "Can't see \(Self.joined(missing)): look at the camera to come back in. " + pick
         } else if !settings.upperBodyOnly && players.contains(where: { $0.pose != nil && !($0.pose?.hasFeet ?? false) }) {
             newHint = "Step back until your whole body, feet included, fits on screen."
-        } else if let main {
-            newHint = "\(main.name): put your hand on a game and hold it there for \(pickHoldText)."
         } else {
-            newHint = "Put your hand on a game and hold it there for \(pickHoldText)."
+            newHint = pick
         }
         setHint(newHint)
         updateMenu(now)
@@ -437,6 +576,12 @@ final class GameEngine: ObservableObject {
     private func setBanner(_ b: String) { if banner != b { banner = b } }
     private func setHint(_ h: String) { if hint != h { hint = h } }
 
+    /// Faces only, no pictures: on "Who's playing?" a face is only used to find the saved player it belongs
+    /// to. Players show their profile picture, and nobody else ever needs one.
+    private var noPictures: [Int: Float] {
+        Dictionary(uniqueKeysWithValues: players.map { ($0.id, Float.infinity) })
+    }
+
     private func scanFaces(_ now: Double) {
         guard !faceBusy, let image = liveFrame else { return }
         var poses: [Int: Pose] = [:]
@@ -444,17 +589,15 @@ final class GameEngine: ObservableObject {
         guard !poses.isEmpty else { return }
         lastFaceScan = now
         faceBusy = true
-        let beat = pictureBar(bonus: 0)
+        let beat = noPictures
         faceQueue.async {
             let finds = VisionJobs.captureFaces(image: image, poses: poses, beat: beat)
             DispatchQueue.main.async {
                 self.faceBusy = false
-                let before = Dictionary(uniqueKeysWithValues: self.players.map { ($0.id, $0.avatarQuality) })
                 let printsBefore = self.setupPrints.mapValues(\.count)
-                self.apply(finds, bonus: 0)
+                self.apply(finds)
                 for id in poses.keys {
-                    let improved = (self.players.first { $0.id == id }?.avatarQuality ?? -1) > (before[id] ?? -1)
-                        || min(3, self.setupPrints[id]?.count ?? 0) > min(3, printsBefore[id] ?? 0)
+                    let improved = min(3, self.setupPrints[id]?.count ?? 0) > min(3, printsBefore[id] ?? 0)
                     var c = self.scanCounts[id] ?? (total: 0, stale: 0)
                     c.total += 1
                     c.stale = improved ? 0 : c.stale + 1
@@ -464,8 +607,8 @@ final class GameEngine: ObservableObject {
         }
     }
 
-    /// Per player on the staging screen: face scans so far, and scans since their picture or face data last
-    /// improved. Settled players drop to the slow scan.
+    /// Per person on "Who's playing?": face scans so far, and scans since their face data last improved.
+    /// Settled people drop to the slow scan.
     private var scanCounts: [Int: (total: Int, stale: Int)] = [:]
 
     private func scanSettled(_ id: Int) -> Bool {
@@ -473,19 +616,11 @@ final class GameEngine: ObservableObject {
         return c.stale >= 3 || c.total >= 10
     }
 
-    /// The face quality a new picture must beat, per player, so the portrait filter only runs for faces
-    /// that will be used. Players with a saved profile keep its photo.
-    private func pictureBar(bonus: Float) -> [Int: Float] {
-        var bar: [Int: Float] = [:]
-        for p in players { bar[p.id] = p.profileID != nil ? .infinity : p.avatarQuality - bonus }
-        return bar
-    }
-
     /// Faces are only matched to tracked bodies. Someone very close shows a big face but too little body
     /// for the body tracker, so they never become a player and their face is never matched (Kelvin hit this
     /// on 1.8.0). Spot a big face with no tracked body under it and tell them to lean back.
     private func checkTooClose(_ now: Double) {
-        guard players.count < 4 else {
+        guard identifyTeam.count < 4 else {
             faceTooClose = false
             return
         }
@@ -497,7 +632,7 @@ final class GameEngine: ObservableObject {
             var close = false
             for face in VisionJobs.bigFaces(image: image, minSize: 0.18) {
                 let zone = face.insetBy(dx: -face.width * 0.5, dy: -face.height * 0.5)
-                // A face on a tracked body is already a player, so that person is fine.
+                // A face on a tracked body is already being checked, so that person is fine.
                 if !heads.contains(where: { zone.contains($0) }) { close = true }
             }
             DispatchQueue.main.async {
@@ -507,11 +642,27 @@ final class GameEngine: ObservableObject {
         }
     }
 
-    // MARK: - Sharp portraits from a full-resolution still
+    // MARK: - Sharp faces from a full-resolution still
 
     private var photoBusy = false
     private var photoCount = 0
     private var lastPhotoAt: Double = 0
+
+    /// The video is a centered crop of the photo: each pose in photo coordinates.
+    private static func photoPoses(_ poses: [Int: Pose], videoAspect va: CGFloat, photo: CGImage) -> [Int: Pose] {
+        let pa = CGFloat(photo.width) / CGFloat(max(1, photo.height))
+        func map(_ p: CGPoint) -> CGPoint {
+            if pa < va { return CGPoint(x: p.x, y: 0.5 + (p.y - 0.5) * (pa / va)) }
+            return CGPoint(x: 0.5 + (p.x - 0.5) * (va / pa), y: p.y)
+        }
+        var mapped: [Int: Pose] = [:]
+        for (id, pose) in poses {
+            var pts: [Joint: CGPoint] = [:]
+            for (j, pt) in pose.points { pts[j] = map(pt) }
+            mapped[id] = Pose(points: pts)
+        }
+        return mapped
+    }
 
     private func takePortraitPhoto(_ now: Double) {
         var poses: [Int: Pose] = [:]
@@ -521,31 +672,19 @@ final class GameEngine: ObservableObject {
         photoCount += 1
         lastPhotoAt = now
         let va = frameAspect
-        let beat = pictureBar(bonus: 1)
+        let beat = noPictures
         camera.capturePhoto { [weak self] image in
             guard let self else { return }
             guard let image else {
                 DispatchQueue.main.async { self.photoBusy = false }
                 return
             }
-            // The video is a centered crop of the photo; map each pose into photo coordinates.
-            let pa = CGFloat(image.width) / CGFloat(max(1, image.height))
-            func map(_ p: CGPoint) -> CGPoint {
-                if pa < va { return CGPoint(x: p.x, y: 0.5 + (p.y - 0.5) * (pa / va)) }
-                return CGPoint(x: 0.5 + (p.x - 0.5) * (va / pa), y: p.y)
-            }
-            var mapped: [Int: Pose] = [:]
-            for (id, pose) in poses {
-                var pts: [Joint: CGPoint] = [:]
-                for (j, pt) in pose.points { pts[j] = map(pt) }
-                mapped[id] = Pose(points: pts)
-            }
+            let mapped = Self.photoPoses(poses, videoAspect: va, photo: image)
             self.faceQueue.async {
                 let finds = VisionJobs.captureFaces(image: image, poses: mapped, beat: beat)
                 DispatchQueue.main.async {
                     self.photoBusy = false
-                    // Photo portraits always beat video-frame ones.
-                    self.apply(finds, bonus: 1)
+                    self.apply(finds)
                 }
             }
         }
@@ -553,18 +692,20 @@ final class GameEngine: ObservableObject {
 
     // MARK: - Main player and priority
 
-    /// Higher wins the main player spot: saved profiles by their order on the Profiles screen, then guests.
+    /// Higher wins the main player spot: saved profiles by their order on the Profiles screen.
     private func rank(_ p: Player) -> Int {
         let store = ProfileStore.shared
-        guard let i = store.priority(of: p.profileID) else { return 0 }  // guest
+        guard let i = store.priority(of: p.profileID) else { return 0 }  // not a saved player
         return store.profiles.count - i
     }
 
     /// The player who runs the game with body gestures (menus, skip, pause, continue): the highest-priority
-    /// person in frame, lowest slot on a tie. Anyone (a kid included) gets it when nobody higher is playing.
+    /// saved player in frame, lowest slot on a tie. Anyone (a kid included) gets it when nobody higher is
+    /// playing. Someone the game doesn't recognize never does.
     var mainPlayer: Player? {
-        let pool = activePlayers.filter { $0.pose != nil }
-        let list = pool.isEmpty ? activePlayers : pool
+        let known = activePlayers.filter { $0.profileID != nil }
+        let pool = known.filter { $0.pose != nil }
+        let list = pool.isEmpty ? known : pool
         return list.min { a, b in rank(a) != rank(b) ? rank(a) > rank(b) : a.id < b.id }
     }
 
@@ -643,31 +784,25 @@ final class GameEngine: ObservableObject {
 
     // MARK: - Profiles and face recognition
     //
-    // Faces are only used during setup, to match the people in frame to the profiles created ahead of time.
-    // When the match starts, each player's profile is locked and the game follows bodies only.
+    // Faces are matched to the profiles created ahead of time on "Who's playing?". After that each player's
+    // profile is locked and the game follows bodies, with faces only used quietly: to undo swaps (above) and
+    // to find a missing player again (`refind`).
 
-    /// Face signatures collected for each player during setup (newest last). Also used to save a guest
-    /// as a profile, and as each player's own face reference for snapshot checks.
+    /// Face signatures collected for each person on "Who's playing?" (newest last). Also each player's own
+    /// face reference for the snapshot checks and for finding them again.
     private var setupPrints: [Int: [[Float]]] = [:]
     /// Players whose profile the host picked by hand on the phone; never changed automatically.
     @Published private(set) var manualProfiles: Set<Int> = []
     private var greeted: Set<UUID> = []
 
-    /// Applies faces found during setup: keeps the sharpest guest portrait and collects prints for matching.
-    private func apply(_ finds: [VisionJobs.FaceFind], bonus: Float) {
-        guard phase == .setup else { return }
+    /// Collects the faces found on "Who's playing?" and matches them to saved players.
+    private func apply(_ finds: [VisionJobs.FaceFind]) {
+        guard phase == .identify else { return }
         for f in finds {
-            guard let i = players.firstIndex(where: { $0.id == f.playerID }) else { continue }
-            if let sig = f.signature {
-                var list = setupPrints[f.playerID] ?? []
-                list.append(sig)
-                setupPrints[f.playerID] = Array(list.suffix(8))
-            }
-            let q = f.quality + bonus
-            if players[i].profileID == nil, q > players[i].avatarQuality, let avatar = f.avatar {
-                players[i].avatar = avatar
-                players[i].avatarQuality = q
-            }
+            guard players.contains(where: { $0.id == f.playerID }), let sig = f.signature else { continue }
+            var list = setupPrints[f.playerID] ?? []
+            list.append(sig)
+            setupPrints[f.playerID] = Array(list.suffix(8))
         }
         matchProfiles()
     }
@@ -728,9 +863,9 @@ final class GameEngine: ObservableObject {
         players[i].avatarQuality = -1
     }
 
-    /// The host's "who is this?" pick on the phone. Nil makes the player a guest.
+    /// The host's "who is this?" pick on the phone, on "Who's playing?" only. Nil means "Not playing".
     func setProfile(_ profileID: UUID?, for playerID: Int) {
-        guard let i = players.firstIndex(where: { $0.id == playerID }) else { return }
+        guard phase == .identify, let i = players.firstIndex(where: { $0.id == playerID }) else { return }
         // Take the profile away from whoever had it.
         if let pid = profileID, let j = players.firstIndex(where: { $0.profileID == pid }), j != i {
             clearProfile(j)
@@ -761,18 +896,8 @@ final class GameEngine: ObservableObject {
         }
     }
 
-    /// Saves a guest from this session as a profile, using their portrait and face signatures.
-    func saveGuest(_ playerID: Int, name: String) {
-        guard let i = players.firstIndex(where: { $0.id == playerID }), let avatar = players[i].avatar else { return }
-        let profile = ProfileStore.shared.add(name: name, photo: avatar, signatures: guestSignatures(playerID))
-        players[i].profileID = profile.id
-        players[i].profileName = profile.name
-    }
-
-    /// The face signatures collected for a player this session (for saving guests).
-    func guestSignatures(_ playerID: Int) -> [[Float]] { setupPrints[playerID] ?? [] }
-
-    /// Updates names after a profile is renamed in settings.
+    /// Updates names after a profile is renamed in settings. A locked player whose profile was deleted
+    /// leaves the game: nobody plays without a saved profile.
     func refreshProfileNames() {
         let byID = Dictionary(uniqueKeysWithValues: ProfileStore.shared.profiles.map { ($0.id, $0) })
         for i in players.indices {
@@ -780,25 +905,123 @@ final class GameEngine: ObservableObject {
             if let p = byID[pid] {
                 players[i].profileName = p.name
             } else {
-                players[i].profileID = nil
-                players[i].profileName = nil
+                clearProfile(i)
+            }
+        }
+        if playersLocked {
+            players.removeAll { $0.profileID == nil }
+            tracker.keepOnly(Set(players.map(\.id)))
+        }
+    }
+
+    /// Just before a game starts: at least one of the locked players has to be in frame.
+    private func someoneHere() -> Bool {
+        guard !activePlayers.isEmpty else {
+            showToast("Step into the frame first!")
+            return false
+        }
+        SoundFX.shared.chime()
+        return true
+    }
+
+    // MARK: - Finding a missing player again
+    //
+    // Kelvin (2026-12-11): "If a player is missing, use face recognition to find him/her." A locked player the
+    // body tracker has lost for more than a second is never given a body by guessing (a stranger could be
+    // standing there). Instead, faces on bodies nobody is following are compared with the missing players'
+    // faces. One very sure look, or two good looks in a row at the same spot, puts the player back on that
+    // body. Quiet, like the swap check: the profile picture just comes back over their head.
+
+    private var refindBusy = false
+    private var lastRefind: Double = 0
+    private var lastRefindPhoto: Double = 0
+    /// A good (not yet sure) look per missing player: where that body was, and when.
+    private var refindLooks: [Int: (at: CGPoint, time: Double)] = [:]
+    /// Goes up whenever the players are locked or unlocked, so a face check that started before can't put
+    /// anyone back under an old slot number.
+    private var lockCount = 0
+
+    private func refind(_ now: Double) {
+        guard !refindBusy, now - lastRefind > 0.6 * heatFactor, let image = liveFrame,
+              FaceRecognizer.shared.isAvailable else { return }
+        let missing = Set(players.filter { now - $0.lastSeen > 0.5 }.map(\.id))
+        let bodies = tracker.unassigned
+        guard !missing.isEmpty, !bodies.isEmpty else { return }
+        // Every locked player's faces: a face that could be someone already playing must not count.
+        var refs: [Int: [[Float]]] = [:]
+        for p in players {
+            var list = setupPrints[p.id] ?? []
+            if let prof = ProfileStore.shared.profile(p.profileID) { list += prof.signatures }
+            if !list.isEmpty { refs[p.id] = list }
+        }
+        guard missing.contains(where: { refs[$0] != nil }) else { return }
+        var poses: [Int: Pose] = [:]
+        for (i, b) in bodies.prefix(6).enumerated() { poses[i] = b }
+        lastRefind = now
+        refindBusy = true
+        let lock = lockCount
+        // A missing player standing far back may have a face too small in the video. Between rounds (never
+        // while people are dodging), a full-size still every few seconds gives a bigger face.
+        let longGone = players.contains { missing.contains($0.id) && now - $0.lastSeen > 2 }
+        let calm = ![Phase.telegraph, .live, .snapshot].contains(phase)
+        let useStill = longGone && calm && !photoBusy && now - lastRefindPhoto > 4 * heatFactor
+        if useStill {
+            lastRefindPhoto = now
+            photoBusy = true
+            let va = frameAspect
+            camera.capturePhoto { [weak self] photo in
+                guard let self else { return }
+                guard let photo else {
+                    DispatchQueue.main.async {
+                        self.photoBusy = false
+                        self.refindBusy = false
+                    }
+                    return
+                }
+                let mapped = Self.photoPoses(poses, videoAspect: va, photo: photo)
+                self.faceQueue.async {
+                    let faces = VisionJobs.faceSignatures(image: photo, poses: mapped)
+                    let looks = RefindCheck.looks(faces: faces, refs: refs, missing: missing)
+                    DispatchQueue.main.async {
+                        self.photoBusy = false
+                        self.refindBusy = false
+                        if lock == self.lockCount { self.useLooks(looks, poses: poses) }
+                    }
+                }
+            }
+            return
+        }
+        faceQueue.async {
+            let faces = VisionJobs.faceSignatures(image: image, poses: poses)
+            let looks = RefindCheck.looks(faces: faces, refs: refs, missing: missing)
+            DispatchQueue.main.async {
+                self.refindBusy = false
+                if lock == self.lockCount { self.useLooks(looks, poses: poses) }
             }
         }
     }
 
-    /// Locks in the people in frame just before a game starts. False if nobody is there.
-    @discardableResult
-    func lockPlayers() -> Bool {
-        guard phase == .setup else { return !players.isEmpty }
-        players.removeAll { $0.pose == nil && CACurrentMediaTime() - $0.lastSeen > 2 }
-        guard !players.isEmpty else {
-            showToast("Step into the frame first!")
-            return false
+    /// Puts players back on the bodies their faces were seen on: straight away for a sure look, otherwise on
+    /// the second good look in a row near the same spot.
+    private func useLooks(_ looks: [Int: (player: Int, sim: Float)], poses: [Int: Pose]) {
+        guard playersLocked else { return }
+        let now = CACurrentMediaTime()
+        for (body, look) in looks {
+            guard let center = poses[body]?.center else { continue }
+            var ok = look.sim >= RefindCheck.sure
+            if !ok, let prev = refindLooks[look.player], now - prev.time < 3,
+               hypot(prev.at.x - center.x, prev.at.y - center.y) < 0.15 {
+                ok = true
+            }
+            if ok {
+                refindLooks[look.player] = nil
+                if tracker.attach(look.player, near: center, now: now) {
+                    Diagnostics.log("Player \(look.player + 1) found again by face")
+                }
+            } else {
+                refindLooks[look.player] = (at: center, time: now)
+            }
         }
-        tracker.keepOnly(Set(players.map(\.id)))
-        for i in players.indices { players[i].isReady = true }
-        SoundFX.shared.chime()
-        return true
     }
 
     // MARK: - Game picker on the staging screen
@@ -822,6 +1045,8 @@ final class GameEngine: ObservableObject {
     }
     @Published private(set) var menuHoverProgress: Double = 0
     @Published private(set) var menuOwner: Int?
+    /// The hand pointer wears the main player's own color.
+    var pointerColor: Color { players.first { $0.id == menuOwner }?.color ?? .white }
     /// Game picker, or the stage picker for Box Dodge.
     @Published private(set) var showingStages = false
     /// Which page of the game menu is showing (see MenuPages).
@@ -871,7 +1096,7 @@ final class GameEngine: ObservableObject {
     }
 
     func pick(stage: BoxStage) {
-        guard lockPlayers() else { return }
+        guard someoneHere() else { return }
         self.stage = stage
         startMatch(.boxDodge)
     }
@@ -882,6 +1107,11 @@ final class GameEngine: ObservableObject {
         // On the first page of stages, the left arrow goes back to the games.
         if showingStages && d < 0 && menuPage == 0 {
             closeStages()
+            return
+        }
+        // On the first page of games, it goes back to "Who's playing?" to change the players.
+        if !showingStages && d < 0 && menuPage == 0 {
+            changePlayers()
             return
         }
         let n = MenuPages.pageCount(menuTotal, portrait: portraitLayout)
@@ -912,8 +1142,8 @@ final class GameEngine: ObservableObject {
     func choose(_ tile: MenuTile) {
         switch tile {
         case .mode(.boxDodge): openStages()
-        case let .mode(kind): if lockPlayers() { startMatch(kind) }
-        case .party: if lockPlayers() { startParty() }
+        case let .mode(kind): if someoneHere() { startMatch(kind) }
+        case .party: if someoneHere() { startParty() }
         }
     }
 
@@ -1022,7 +1252,8 @@ final class GameEngine: ObservableObject {
         return CGPoint(x: (p.x - 0.5) * sx + 0.5, y: (p.y - 0.5) * sy + 0.5)
     }
 
-    func redoSetup() {
+    /// Start: a fresh "Who's playing?" with nobody found yet.
+    func startIdentify() {
         faceTooClose = false
         scanCounts = [:]
         photoCount = 0
@@ -1032,12 +1263,15 @@ final class GameEngine: ObservableObject {
         setupPrints = [:]
         manualProfiles = []
         greeted = []
+        refindLooks = [:]
         snapshots = []
         snapshot = nil
         items = []
         isPaused = false
         holds = [:]
-        enter(.setup)
+        showingStages = false
+        menuPage = 0
+        enter(.identify)
     }
 
     // MARK: - Match flow
@@ -1267,27 +1501,6 @@ final class GameEngine: ObservableObject {
         }
     }
 
-    /// Someone who stands in frame for 3 seconds between rounds gets a spot.
-    private func checkJoiners(_ now: Double) {
-        guard players.count < 4, let pose = tracker.unassigned.first else {
-            joinSince = nil
-            return
-        }
-        if let s = joinSince {
-            if now - s >= 3, let id = tracker.add(pose: pose, now: now, maxTracks: 4) {
-                var p = Player(id: id)
-                p.isReady = true
-                players.append(p)
-                players.sort { $0.id < $1.id }
-                joinSince = nil
-                showToast("\(p.name) joined!")
-                SoundFX.shared.good()
-            }
-        } else {
-            joinSince = now
-        }
-    }
-
     // MARK: - Host controls
 
     static let pauseHold = 2.0
@@ -1391,7 +1604,7 @@ final class GameEngine: ObservableObject {
 // MARK: - Screenshot demo (Debug builds only)
 
 /// Lets the simulator screenshot job show real screens without a camera. Started with the launch argument
-/// `-JomSnapDemo <title|staging|results|players|settings|crashlog|crashtest|dodge>`, `-JomSnapDemoPortrait YES|NO` and optionally
+/// `-JomSnapDemo <title|identify|controls|staging|missing|results|players|settings|crashlog|crashtest|dodge>`, `-JomSnapDemoPortrait YES|NO` and optionally
 /// `-JomSnapDemoAspect <width / height>` and `-JomSnapDemoRound <0-based round>` (dodge). Never in Release builds.
 enum ScreenshotDemo {
     static var scene: String? { UserDefaults.standard.string(forKey: "JomSnapDemo") }
@@ -1408,9 +1621,15 @@ enum ScreenshotDemo {
         switch scene {
         case "players": return .players
         case "settings", "crashlog": return .settings
+        case "controls": return .home
         default: return nil
         }
     }
+
+    /// "Who's playing?" (the controls scene shows it under the phone's Controls panel).
+    static var identifying: Bool { scene == "identify" || scene == "controls" }
+    /// The missing scene: the player on the right walks out of the camera a moment after the players lock.
+    static var lockedAt: Double?
 }
 
 extension GameEngine {
@@ -1434,21 +1653,32 @@ extension GameEngine {
         settings = s
         DispatchQueue.main.async { OrientationLock.refresh() }
         seedDemoProfiles()
-        guard ["staging", "results", "dodge"].contains(scene) else { return }
-        redoSetup()
+        guard ["identify", "controls", "staging", "missing", "results", "dodge"].contains(scene) else { return }
+        startIdentify()
         let started = CACurrentMediaTime()
         var named = false
         let t = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
             guard let self else { return }
             let time = CACurrentMediaTime() - started
             self.demoFrame(time: time)
-            // Put a saved player on each body once they show up, like the face match would.
+            // Put a saved player on each body once they show up, like the face match would: left to right
+            // Arjun, Mei (the main player, in the middle) and Sofia. On "Who's playing?" the one on the right
+            // is someone with no saved profile instead.
             if !named && self.players.count >= 3 {
                 named = true
                 let profs = ProfileStore.shared.profiles
-                for (i, p) in self.players.sorted(by: { $0.id < $1.id }).enumerated() where i < profs.count {
-                    self.setProfile(profs[[1, 0, 2][i]].id, for: p.id)
+                let byX = self.players.sorted { ($0.pose?.center.x ?? 0) < ($1.pose?.center.x ?? 0) }
+                for (i, p) in byX.prefix(3).enumerated() where i < profs.count {
+                    if ScreenshotDemo.identifying && i == 2 {
+                        // Three looks at a face that matches nobody: "Not a player yet".
+                        self.setupPrints[p.id] = Array(repeating: [Float](repeating: 0.1, count: 8), count: 3)
+                    } else {
+                        self.setProfile(profs[[1, 0, 2][i]].id, for: p.id)
+                    }
                 }
+                guard !ScreenshotDemo.identifying else { return }
+                self.lockPlayers()
+                ScreenshotDemo.lockedAt = CACurrentMediaTime()
                 if scene == "results" { self.demoResults() }
                 if scene == "dodge" { self.demoDodge() }
             }
@@ -1471,7 +1701,7 @@ extension GameEngine {
 
     /// Jumps to the end of a Funny Faces match with made-up scores.
     private func demoResults() {
-        guard lockPlayers() else { return }
+        guard someoneHere() else { return }
         startMatch(.funnyFaces)
         for (i, score) in [14, 21, 9].enumerated() where i < players.count { players[i].score = score }
         endMatch()
@@ -1493,13 +1723,19 @@ extension GameEngine {
         let size = portrait ? CGSize(width: 720, height: 1280) : CGSize(width: 1280, height: 720)
         let image = Self.demoRoom(size)
         let xs: [CGFloat] = portrait ? [0.22, 0.5, 0.78] : [0.25, 0.5, 0.75]
-        // Staging: on the middle game. Results: on Play again (the first tile).
-        let target = phase == .results ? (portrait ? CGPoint(x: 0.33, y: 0.18) : CGPoint(x: 0.35, y: 0.27))
-                                       : (portrait ? CGPoint(x: 0.66, y: 0.18) : CGPoint(x: 0.5, y: 0.27))
+        // Who's playing: on Let's play!. Staging: on the middle game. Results: on Play again (the first tile).
+        let target: CGPoint
+        switch phase {
+        case .identify: target = portrait ? CGPoint(x: 0.5, y: 0.19) : CGPoint(x: 0.5, y: 0.27)
+        case .results: target = portrait ? CGPoint(x: 0.33, y: 0.18) : CGPoint(x: 0.35, y: 0.27)
+        default: target = portrait ? CGPoint(x: 0.66, y: 0.18) : CGPoint(x: 0.5, y: 0.27)
+        }
         // Never long enough to pick it.
         let onTile = time.truncatingRemainder(dividingBy: 4.0) < pickHold * 0.8
         var poses: [Pose] = []
-        for (i, x) in xs.enumerated() {
+        // The missing scene: the player on the right steps out of view a second after the players lock.
+        let gone = ScreenshotDemo.scene == "missing" && (ScreenshotDemo.lockedAt.map { CACurrentMediaTime() - $0 > 1 } ?? false)
+        for (i, x) in xs.enumerated() where !(gone && i == 2) {
             if ScreenshotDemo.fullBody {
                 // Swaying a little, like people waiting for the snap.
                 poses.append(Self.demoFullPose(x: x + 0.015 * CGFloat(sin(time * 1.3 + Double(i) * 2))))

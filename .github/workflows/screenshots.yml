@@ -74,7 +74,10 @@ jobs:
 
       - name: Take screenshots
         # The crash log shots and the crash test add about three minutes to the Dodge & Grab clips.
-        timeout-minutes: 16
+        timeout-minutes: 18
+        # A commit message with [quick] skips the crash test and the Dodge & Grab clips (about 6 minutes).
+        env:
+          QUICK: ${{ contains(github.event.head_commit.message, '[quick]') }}
         run: |
           APP=build/Build/Products/Debug-iphonesimulator/JomSnap.app
           BID=$(/usr/libexec/PlistBuddy -c "Print CFBundleIdentifier" "$APP/Info.plist")
@@ -97,6 +100,13 @@ jobs:
           rm -f shots/00-warmup.png
           shot 01-title-landscape title NO 8
           shot 02-title-portrait title YES 8
+          # Who's playing?: two saved players found, one person who isn't a saved player.
+          shot 18-identify-landscape identify NO 10
+          shot 19-identify-portrait identify YES 10
+          shot 20-identify-duo-landscape identify NO 10 1.42
+          shot 21-identify-phone-controls controls YES 10
+          # The game picker a few seconds after the player on the right walked out of view.
+          shot 22-missing-player-landscape missing NO 12
           shot 03-title-duo-landscape title NO 8 1.42
           shot 04-title-duo-portrait title YES 8 0.704
           shot 05-staging-landscape staging NO 9
@@ -108,6 +118,7 @@ jobs:
           shot 11-results-portrait results YES 11
           shot 15-crashlog-landscape crashlog NO 8
           shot 16-crashlog-portrait crashlog YES 8
+          if [ "$QUICK" = "true" ]; then ls -la shots; exit 0; fi
           # Crash on purpose, then reopen Settings: the game's own log should hold the crash and its date.
           xcrun simctl terminate "$SIM" "$BID" 2>/dev/null || true
           xcrun simctl launch "$SIM" "$BID" -JomSnapDemo crashtest -JomSnapDemoPortrait NO -JomSnapDemoAspect 0

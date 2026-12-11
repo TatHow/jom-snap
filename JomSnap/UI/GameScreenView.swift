@@ -141,6 +141,11 @@ struct GameCanvas: View {
     /// The skeletons to draw right now.
     private static func bones(_ engine: GameEngine) -> [Bones] {
         switch engine.phase {
+        case .identify:
+            // Saved players in their colors; anyone not (yet) recognized in plain white.
+            return engine.players.compactMap { p in
+                p.pose.map { Bones(pose: $0, color: p.profileID != nil ? p.color : Color.white.opacity(0.6), width: 3) }
+            }
         case .setup, .results:
             return engine.players.compactMap { p in p.pose.map { Bones(pose: $0, color: p.color, width: 3) } }
         case .telegraph, .live:
@@ -298,6 +303,8 @@ struct GameCanvas: View {
                             text: "Jom Snap! needs the camera to see players. Turn it on in Settings > Privacy & Security > Camera > Jom Snap!.")
             case .title:
                 TitleOverlay(engine: engine, scale: scale, size: size, onPlayers: onPlayers, onGallery: onGallery)
+            case .identify:
+                IdentifyOverlay(engine: engine, scale: scale, size: size, onPlayers: onPlayers)
             case .setup:
                 StagingOverlay(engine: engine, scale: scale, size: size)
             case .modeIntro:
@@ -413,23 +420,40 @@ struct PlayerTagsLayer: View {
     let size: CGSize
     let scale: CGFloat
 
-    private var visible: Bool { [Phase.setup, .modeIntro, .telegraph, .live, .results].contains(engine.phase) }
+    private var visible: Bool { [Phase.identify, .setup, .modeIntro, .telegraph, .live, .results].contains(engine.phase) }
 
     var body: some View {
         ZStack {
             if visible {
                 ForEach(engine.players.filter { !$0.isAway }) { p in
                     if let head = p.pose?.head {
-                        // See-through on the staging screen, where the picture keeps being re-checked.
-                        PlayerTag(player: p, isMain: engine.mainPlayer?.id == p.id, scale: scale)
-                            .opacity(engine.phase == .setup || engine.phase == .results ? 0.7 : 1)
-                            .position(tagPoint(head, pose: p.pose))
+                        tag(p).position(tagPoint(head, pose: p.pose))
                     }
                 }
             }
         }
         .frame(width: size.width, height: size.height)
         .allowsHitTesting(false)
+    }
+
+    /// On "Who's playing?" everyone in frame gets a tag saying where they stand; elsewhere only players are
+    /// in the list. See-through on the screens with the live camera.
+    @ViewBuilder private func tag(_ p: Player) -> some View {
+        if engine.phase == .identify {
+            switch engine.seat(p) {
+            case .found:
+                PlayerTag(player: p, isMain: engine.mainPlayer?.id == p.id, found: true, scale: scale).opacity(0.85)
+            case .extra:
+                PlayerTag(player: p, scale: scale).opacity(0.45)
+            case .checking:
+                UnknownTag(text: "Checking...", scale: scale).opacity(0.8)
+            case .unknown:
+                UnknownTag(text: "Not a player yet", scale: scale).opacity(0.8)
+            }
+        } else {
+            PlayerTag(player: p, isMain: engine.mainPlayer?.id == p.id, scale: scale)
+                .opacity(engine.phase == .setup || engine.phase == .results ? 0.7 : 1)
+        }
     }
 
     private func tagPoint(_ head: CGPoint, pose: Pose?) -> CGPoint {
@@ -443,6 +467,8 @@ struct PlayerTag: View {
     let player: Player
     /// The main player (runs the game with gestures) wears a crown, so everyone knows who's in charge.
     var isMain = false
+    /// On "Who's playing?": a green tick on the picture once the player is found.
+    var found = false
     let scale: CGFloat
 
     var body: some View {
@@ -454,6 +480,9 @@ struct PlayerTag: View {
                     .shadow(color: Theme.navy.opacity(0.6), radius: 0, x: 0, y: 2 * scale)
             }
             AvatarView(player: player, size: 58 * scale)
+                .overlay(alignment: .bottomTrailing) {
+                    if found { FoundTick(size: 24 * scale).offset(x: 6 * scale, y: 2 * scale) }
+                }
             Text(player.name)
                 .font(Theme.font(17 * scale, .black))
                 .foregroundStyle(.white)
@@ -461,6 +490,46 @@ struct PlayerTag: View {
                 .padding(.horizontal, 10 * scale)
                 .padding(.vertical, 2 * scale)
                 .background(Capsule().fill(player.color))
+        }
+        .shadow(color: Theme.navy.opacity(0.4), radius: 0, x: 0, y: 3 * scale)
+    }
+}
+
+/// The green tick on a found player's picture ("Who's playing?").
+struct FoundTick: View {
+    let size: CGFloat
+
+    var body: some View {
+        Image(systemName: "checkmark")
+            .font(.system(size: size * 0.55, weight: .black))
+            .foregroundStyle(.white)
+            .frame(width: size, height: size)
+            .background(Circle().fill(Theme.mint))
+            .overlay(Circle().stroke(Color.white, lineWidth: max(1.5, size * 0.1)))
+    }
+}
+
+/// Over someone on "Who's playing?" who isn't a saved player (or whose face hasn't been seen clearly yet).
+/// Grey, so it never looks like a player.
+struct UnknownTag: View {
+    let text: String
+    let scale: CGFloat
+
+    var body: some View {
+        VStack(spacing: 2 * scale) {
+            Text("?")
+                .font(Theme.font(34 * scale, .black))
+                .foregroundStyle(.white)
+                .frame(width: 58 * scale, height: 58 * scale)
+                .background(Circle().fill(Color.gray.opacity(0.55)))
+                .overlay(Circle().stroke(Color.white, lineWidth: 4 * scale))
+            Text(text)
+                .font(Theme.font(15 * scale, .black))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .padding(.horizontal, 10 * scale)
+                .padding(.vertical, 2 * scale)
+                .background(Capsule().fill(Color.gray.opacity(0.85)))
         }
         .shadow(color: Theme.navy.opacity(0.4), radius: 0, x: 0, y: 3 * scale)
     }

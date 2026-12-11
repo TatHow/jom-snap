@@ -223,12 +223,16 @@ struct StagingOverlay: View {
             arrow(-1)
             arrow(1)
 
+            TeamStrip(players: engine.players, clock: engine.clock, scale: scale)
+                .frame(width: size.width)
+                .position(x: size.width / 2, y: size.height - 118 * scale)
+
             hintCard
                 .frame(width: size.width)
                 .position(x: size.width / 2, y: size.height - 46 * scale)
 
             if let c = engine.menuCursor {
-                HandPointer(color: engine.menuOwner.map(PlayerPalette.color) ?? .white,
+                HandPointer(color: engine.pointerColor,
                             progress: engine.menuHover != nil || engine.menuArrow != nil ? engine.menuHoverProgress : 0,
                             hold: engine.pickHold, scale: scale)
                     .position(x: c.x * size.width, y: c.y * size.height)
@@ -253,7 +257,10 @@ struct StagingOverlay: View {
         // Laid out at the hovered size and shrunk when idle, never scaled above 1 (keeps the symbol sharp).
         let side = min(r.width * size.width, r.height * size.height) * 0.8 * 1.1
         let hovered = engine.menuArrow == d
-        let back = d < 0 && engine.showingStages && engine.menuPage == 0
+        // On the first page the left arrow goes back: from the stages to the games, from the games to
+        // "Who's playing?".
+        let back = d < 0 && engine.menuPage == 0
+        let players = back && !engine.showingStages
         return ZStack {
             Circle().fill(Color.white.opacity(hovered ? 0.55 : 0.3))
             Circle().stroke(Color.white, lineWidth: 5 * scale)
@@ -261,12 +268,23 @@ struct StagingOverlay: View {
                 .stroke(Theme.sun, style: StrokeStyle(lineWidth: 10 * scale, lineCap: .round))
                 .rotationEffect(.degrees(-90))
                 .padding(-8 * scale)
-            Image(systemName: back ? "arrow.uturn.backward" : (d < 0 ? "arrowtriangle.backward.fill" : "arrowtriangle.forward.fill"))
-                .font(.system(size: side * 0.42, weight: .black))
+            Image(systemName: players ? "person.2.fill" : (back ? "arrow.uturn.backward" : (d < 0 ? "arrowtriangle.backward.fill" : "arrowtriangle.forward.fill")))
+                .font(.system(size: side * (players ? 0.34 : 0.42), weight: .black))
                 .foregroundStyle(.white)
                 .shadow(color: Theme.navy.opacity(0.6), radius: 0, x: 0, y: 3 * scale)
         }
         .frame(width: side, height: side)
+        .overlay(alignment: .bottom) {
+            if players {
+                Text("Players")
+                    .font(Theme.font(16 * scale, .black))
+                    .foregroundStyle(.white)
+                    .fixedSize()
+                    .padding(.horizontal, 10 * scale).padding(.vertical, 3 * scale)
+                    .background(Capsule().fill(Theme.navy.opacity(0.8)))
+                    .offset(y: 16 * scale)
+            }
+        }
         .scaleEffect(hovered ? 1 : 1 / 1.1)
         .position(x: r.midX * size.width, y: r.midY * size.height)
         .onTapGesture { engine.turnPage(d) }
@@ -305,6 +323,187 @@ struct HandPointer: View {
         }
         .frame(width: 78 * scale, height: 78 * scale)
         .shadow(color: color, radius: 14 * scale)
+    }
+}
+
+// MARK: - Who's playing?
+
+/// "Who's playing?" (Kelvin, 2026-12-11): the live camera with a tag over everyone in frame (found, checking,
+/// or not a player yet), the players found so far in seats along the bottom, and "Let's play!" at the top.
+/// The main player holds a hand on it to lock the players and go to the game picker. Only saved players can
+/// play; new players are added on the phone first.
+struct IdentifyOverlay: View {
+    @ObservedObject var engine: GameEngine
+    @ObservedObject private var store = ProfileStore.shared
+    let scale: CGFloat
+    let size: CGSize
+    /// Phone only (the TV can't be touched): opens the players page, where new players are added.
+    var onPlayers: (() -> Void)?
+    @Environment(\.portraitLayout) private var portrait
+
+    private var team: [Player] { engine.identifyTeam }
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            ScreenHeader(text: "Who's playing?", scale: scale)
+                .padding(.leading, 24 * scale)
+
+            goTile
+
+            TeamSeats(team: team, mainID: engine.mainPlayer?.id, scale: scale)
+                .frame(width: size.width)
+                .position(x: size.width / 2, y: size.height - 150 * scale)
+
+            HintCard(text: engine.hint, crown: engine.mainPlayer != nil, scale: scale)
+                .frame(width: size.width)
+                .position(x: size.width / 2, y: size.height - 46 * scale)
+
+            if let onPlayers {
+                addButton(onPlayers)
+                    .frame(width: size.width, height: size.height, alignment: portrait ? .topLeading : .topTrailing)
+            }
+
+            if let c = engine.menuCursor {
+                HandPointer(color: engine.pointerColor, progress: engine.menuHover != nil ? engine.menuHoverProgress : 0,
+                            hold: engine.pickHold, scale: scale)
+                    .position(x: c.x * size.width, y: c.y * size.height)
+                    .allowsHitTesting(false)
+            }
+        }
+        .frame(width: size.width, height: size.height)
+        .animation(Theme.bounce, value: engine.menuHover)
+        .animation(Theme.bounce, value: team.map(\.id))
+    }
+
+    private var goTile: some View {
+        let r = IdentifyLayout.goRect(portrait: portrait)
+        let ready = !team.isEmpty
+        let hovered = ready && engine.menuHover == 0
+        let names = GameEngine.joined(team.map(\.name))
+        return PickerTileView(title: "Let's play!", subtitle: ready ? "Lock in \(names)" : "Find a saved player first",
+                              art: "TileArcade",
+                              colors: ready ? [Theme.mint, Color(red: 0.1, green: 0.62, blue: 0.5)] : [Color.gray, Color.gray.opacity(0.7)],
+                              scale: scale * (portrait ? 0.62 : 0.56), hovered: hovered,
+                              progress: hovered ? engine.menuHoverProgress : 0, time: engine.clock)
+            .opacity(ready ? 1 : 0.5)
+            .frame(width: r.width * size.width, height: r.height * size.height)
+            .position(x: r.midX * size.width, y: r.midY * size.height)
+            .onTapGesture { engine.lockPlayers() }
+    }
+
+    /// Tabletop mode only: the phone is the screen, so new players can be added from here.
+    private func addButton(_ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8 * scale) {
+                Image(systemName: "person.crop.circle.badge.plus").font(.system(size: 22 * scale, weight: .black))
+                Text(store.profiles.isEmpty ? "Add players" : "New player").font(Theme.font(18 * scale, .black))
+            }
+            .foregroundStyle(Theme.navy)
+            .padding(.horizontal, 16 * scale).padding(.vertical, 10 * scale)
+            .partyCard(Theme.sun, radius: 22 * scale, scale: scale * 0.6)
+        }
+        .buttonStyle(.plain)
+        // Clear of the gear button (top right) and, upright, of the header.
+        .padding(.top, portrait ? 130 * scale : 96 * scale)
+        .padding(.horizontal, 24 * scale)
+    }
+}
+
+/// The players found on "Who's playing?", in the order they get locked (priority, so colors match), then the
+/// open seats. Four seats: only 4 can play.
+struct TeamSeats: View {
+    let team: [Player]
+    let mainID: Int?
+    let scale: CGFloat
+
+    var body: some View {
+        HStack(spacing: 14 * scale) {
+            ForEach(0..<4, id: \.self) { i in
+                if i < team.count {
+                    seat(team[i])
+                } else {
+                    openSeat
+                }
+            }
+        }
+    }
+
+    private func seat(_ p: Player) -> some View {
+        VStack(spacing: 4 * scale) {
+            AvatarView(player: p, size: 64 * scale)
+                .overlay(alignment: .bottomTrailing) { FoundTick(size: 26 * scale).offset(x: 6 * scale, y: 2 * scale) }
+                .overlay(alignment: .top) {
+                    if p.id == mainID {
+                        Image(systemName: "crown.fill")
+                            .font(.system(size: 22 * scale, weight: .black))
+                            .foregroundStyle(Theme.sun)
+                            .shadow(color: Theme.navy.opacity(0.6), radius: 0, x: 0, y: 2 * scale)
+                            .offset(y: -24 * scale)
+                    }
+                }
+            Text(p.name)
+                .font(Theme.font(18 * scale, .black))
+                .foregroundStyle(Theme.navy)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .frame(width: 128 * scale)
+        .padding(.vertical, 8 * scale)
+        .background(RoundedRectangle(cornerRadius: 24 * scale).fill(p.color.opacity(0.55)))
+        .partyCard(p.color, radius: 24 * scale, scale: scale * 0.6)
+    }
+
+    private var openSeat: some View {
+        VStack(spacing: 4 * scale) {
+            Text("?")
+                .font(Theme.font(30 * scale, .black))
+                .foregroundStyle(.white)
+                .frame(width: 64 * scale, height: 64 * scale)
+                .overlay(Circle().stroke(Color.white, style: StrokeStyle(lineWidth: 4 * scale, dash: [10 * scale, 7 * scale])))
+            Text("Open")
+                .font(Theme.font(18 * scale, .black))
+                .foregroundStyle(.white)
+        }
+        .frame(width: 128 * scale)
+        .padding(.vertical, 8 * scale)
+        .background(RoundedRectangle(cornerRadius: 24 * scale).fill(Theme.navy.opacity(0.35)))
+        .overlay(RoundedRectangle(cornerRadius: 24 * scale).stroke(Color.white.opacity(0.5), lineWidth: 2 * scale))
+    }
+}
+
+/// On the game picker: the locked players, with a padlock. Someone the camera can't see right now is faded,
+/// with a "?" (they come back when their face is seen again).
+struct TeamStrip: View {
+    let players: [Player]
+    let clock: Double
+    let scale: CGFloat
+
+    var body: some View {
+        HStack(spacing: 10 * scale) {
+            Image(systemName: "lock.fill")
+                .font(.system(size: 20 * scale, weight: .black))
+                .foregroundStyle(Theme.navy)
+            ForEach(players) { p in
+                let gone = clock - p.lastSeen > 2
+                HStack(spacing: 6 * scale) {
+                    AvatarView(player: p, size: 38 * scale)
+                        .overlay {
+                            if gone {
+                                Text("?").font(Theme.font(24 * scale, .black)).foregroundStyle(.white)
+                                    .frame(width: 38 * scale, height: 38 * scale)
+                                    .background(Circle().fill(Theme.navy.opacity(0.55)))
+                            }
+                        }
+                    Text(p.name)
+                        .font(Theme.font(16 * scale, .black))
+                        .foregroundStyle(Theme.navy)
+                        .lineLimit(1)
+                }
+                .opacity(gone ? 0.6 : 1)
+            }
+        }
+        .padding(.leading, 14 * scale).padding(.trailing, 16 * scale).padding(.vertical, 6 * scale)
+        .partyCard(radius: 26 * scale, scale: scale * 0.6)
     }
 }
 
@@ -414,6 +613,8 @@ struct HintCard: View {
             Text(text)
                 .foregroundStyle(Theme.navy)
                 .lineLimit(2)
+                // A long hint gets a slightly smaller font (still drawn sharp) rather than being cut off.
+                .minimumScaleFactor(0.75)
                 .multilineTextAlignment(.center)
         }
         .font(Theme.font(22 * scale, .heavy))

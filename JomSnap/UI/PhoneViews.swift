@@ -412,7 +412,7 @@ struct HomePanel: View {
             ThemeNote(text: statusText)
             VStack(spacing: 12) { gameButtons }.padding(.bottom, 12)
         }
-        if engine.phase == .setup && !engine.players.isEmpty && !ProfileStore.shared.profiles.isEmpty {
+        if engine.phase == .identify && !engine.players.isEmpty && !ProfileStore.shared.profiles.isEmpty {
             WhosWhoCard(engine: engine)
         }
         ThemeCard(title: "More", color: Theme.mint) {
@@ -436,8 +436,17 @@ struct HomePanel: View {
                 engine.startFromTitle()
                 close()
             }
+        case .identify:
+            ThemeButton(title: "Let's play!", symbol: "lock.fill", color: Color(red: 0.1, green: 0.75, blue: 0.4)) {
+                engine.lockPlayers()
+                close()
+            }
+            .disabled(engine.identifyTeam.isEmpty)
+            ThemeButton(title: "New player", symbol: "person.crop.circle.badge.plus", color: Theme.sun, textColor: Theme.navy) { push(.newPlayer) }
+            ThemeButton(title: "Back to title", symbol: "house.fill", color: Theme.navy.opacity(0.7)) { engine.goToTitle() }
         case .setup:
             GamePickerGrid(engine: engine, picked: close)
+            ThemeButton(title: "Change players", symbol: "person.2.fill", color: Theme.sun, textColor: Theme.navy) { engine.changePlayers() }
             ThemeButton(title: "Back to title", symbol: "house.fill", color: Theme.navy.opacity(0.7)) { engine.goToTitle() }
         case .results:
             ThemeButton(title: "Play again", symbol: "arrow.clockwise") { engine.startMatch(); close() }
@@ -448,6 +457,7 @@ struct HomePanel: View {
                 }
             }
             ThemeButton(title: "Pick another game", symbol: "square.grid.2x2.fill", color: Theme.mint, textColor: Theme.navy) { engine.openMenu() }
+            ThemeButton(title: "Change players", symbol: "person.2.fill", color: Theme.sun, textColor: Theme.navy) { engine.changePlayers() }
             ThemeButton(title: "Back to title", symbol: "house.fill", color: Theme.navy.opacity(0.7)) { engine.goToTitle() }
         case .needsCamera:
             ThemeButton(title: "Open iPhone Settings", symbol: "camera.fill") {
@@ -465,7 +475,13 @@ struct HomePanel: View {
         switch engine.phase {
         case .needsCamera: return "Camera access is off."
         case .title: return "Tap Start to turn on the camera."
-        case .setup: return "\(engine.players.count) player(s) in frame. The crown player picks a game with their hand, or tap one here."
+        case .identify:
+            let team = engine.identifyTeam
+            return team.isEmpty
+                ? "Who's playing? Stand in front of the camera and look at it. Only saved players can play: add anyone new with New player first."
+                : "Found: \(GameEngine.joined(team.map(\.name))). Let's play! locks them in. Anyone not found stays out."
+        case .setup:
+            return "Players: \(GameEngine.joined(engine.players.map(\.name))). Nobody else can join until Change players. The crown player picks a game with their hand, or tap one here."
         case .results: return "Match over."
         default: return "Round \(engine.round + 1) of \(engine.totalRounds)"
         }
@@ -520,16 +536,16 @@ struct GamePickerGrid: View {
     }
 }
 
-/// Fix who's who by hand: tap a player to cycle through the saved profiles (and Guest).
+/// Fix who's who by hand on "Who's playing?": tap a person to cycle through the saved players (and "Not playing").
 struct WhosWhoCard: View {
     @ObservedObject var engine: GameEngine
     @ObservedObject private var store = ProfileStore.shared
 
     var body: some View {
         ThemeCard(title: "Who's who", color: Theme.sun) {
-            ThemeNote(text: "Faces keep being matched to saved players on the staging screen. If one is wrong, tap it to pick the right player.")
+            ThemeNote(text: "Faces are matched to saved players here. If one is wrong, tap it to pick the right player. Anyone left as Not playing stays out.")
             ForEach(engine.players) { p in
-                ThemeRow(label: p.profileName ?? "Guest", detail: "Player \(p.id + 1)" + (engine.manualProfiles.contains(p.id) ? " · set by hand" : "")) {
+                ThemeRow(label: p.profileName ?? "Not playing", detail: engine.manualProfiles.contains(p.id) ? "Set by hand" : nil) {
                     HStack(spacing: 6) {
                         if engine.mainPlayer?.id == p.id { Image(systemName: "crown.fill").foregroundStyle(Theme.sun) }
                         AvatarView(player: p, size: 44)
@@ -659,10 +675,8 @@ struct PlayersPanel: View {
     @ObservedObject private var store = ProfileStore.shared
     let push: (PanelPage) -> Void
 
-    private var guests: [Player] { engine.players.filter { $0.profileID == nil && $0.avatar != nil } }
-
     var body: some View {
-        ThemeNote(text: "Order = priority. The highest player in frame is the main player (crown) and runs the game. Anyone lower, kids included, takes over when nobody higher is playing. Guests come last. Press and drag a card to move it. Tap a card to edit it.")
+        ThemeNote(text: "Only saved players can play: add everyone here first. Order = priority. The highest player in frame is the main player (crown) and runs the game. Anyone lower, kids included, takes over when nobody higher is playing. Press and drag a card to move it. Tap a card to edit it.")
             .padding(.horizontal, 14)
             .background(RoundedRectangle(cornerRadius: 20).fill(Color.white.opacity(0.9)))
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 16)], spacing: 22) {
@@ -690,13 +704,6 @@ struct PlayersPanel: View {
             }
             .buttonStyle(.plain)
         }
-        if !guests.isEmpty {
-            ThemeCard(title: "Guests playing now", color: Theme.sun) {
-                ForEach(guests) { g in
-                    GuestRow(engine: engine, guest: g)
-                }
-            }
-        }
         if !store.profiles.isEmpty {
             ConfirmButton(title: "Delete all players and face data") {
                 store.deleteAll()
@@ -716,7 +723,7 @@ struct PlayerCard: View {
             ProfileBubble(profile: profile, size: 92)
                 .padding(.top, 14)
             Text(profile.name).font(Theme.font(20, .black)).foregroundStyle(Theme.navy).lineLimit(1)
-            // Guests saved from a game keep their small in-game face; ask for a proper photo.
+            // Players saved from a game by older versions kept their small in-game face; ask for a proper photo.
             if (ProfileStore.shared.image(for: profile)?.width ?? 0) < 512 {
                 Text("Tap to retake photo")
                     .font(Theme.font(12, .black)).foregroundStyle(Theme.coral)
@@ -740,31 +747,6 @@ struct PlayerCard: View {
             }
             .frame(width: 34, height: 34)
             .padding(8)
-        }
-    }
-}
-
-/// Save a guest from this session as a player, with their game portrait.
-struct GuestRow: View {
-    @ObservedObject var engine: GameEngine
-    let guest: Player
-    @State private var name = ""
-    @State private var open = false
-
-    var body: some View {
-        VStack(spacing: 10) {
-            ThemeRow(label: "Save \(guest.name) as a player") { AvatarView(player: guest, size: 44) }
-                .contentShape(Rectangle())
-                .onTapGesture { open.toggle() }
-            if open {
-                ThemeField(placeholder: "Name", text: $name)
-                ThemeButton(title: "Save", symbol: "checkmark", color: Theme.mint, textColor: Theme.navy) {
-                    engine.saveGuest(guest.id, name: name)
-                    open = false
-                }
-                .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
-                .padding(.bottom, 10)
-            }
         }
     }
 }

@@ -152,3 +152,42 @@ enum IdentityCheck {
         return out
     }
 }
+
+/// Finds missing players again. Once the players are locked, a player the body tracker has lost only comes
+/// back when their face is seen on a body nobody is following (Kelvin: no unknown players, ever).
+enum RefindCheck {
+    /// A single look this sure is enough. Below it, two looks in a row must agree (see `GameEngine.refind`).
+    static var sure: Float { ProfileStore.sureThreshold }
+    /// The least a face must match a missing player to count as a look at all.
+    static let least: Float = 0.5
+    /// How far ahead of every other player the missing player must be, so a face that could be someone
+    /// already playing (Vision sometimes sees one person as two bodies) never counts.
+    static let margin: Float = 0.12
+
+    /// Body → (missing player, similarity). `faces`: the face signature found on each unfollowed body.
+    /// `refs`: every locked player's face signatures (profile plus this session). `missing`: who to look for.
+    static func looks(faces: [Int: [Float]], refs: [Int: [[Float]]], missing: Set<Int>) -> [Int: (player: Int, sim: Float)] {
+        func score(_ sig: [Float], _ slot: Int) -> Float {
+            var best: Float = -1
+            for r in refs[slot] ?? [] { best = max(best, FaceRecognizer.similarity(sig, r)) }
+            return best
+        }
+        var pairs: [(sim: Float, body: Int, player: Int)] = []
+        for (body, sig) in faces {
+            let ranked = refs.keys.map { (slot: $0, sim: score(sig, $0)) }.sorted { $0.sim > $1.sim }
+            guard let top = ranked.first, missing.contains(top.slot), top.sim >= least else { continue }
+            let second: Float = ranked.count > 1 ? ranked[1].sim : -1
+            guard top.sim - second >= margin else { continue }
+            pairs.append((top.sim, body, top.slot))
+        }
+        // Best pairs first; each body and each player used once.
+        pairs.sort { $0.sim > $1.sim }
+        var out: [Int: (player: Int, sim: Float)] = [:]
+        var usedPlayers = Set<Int>()
+        for p in pairs where out[p.body] == nil && !usedPlayers.contains(p.player) {
+            out[p.body] = (player: p.player, sim: p.sim)
+            usedPlayers.insert(p.player)
+        }
+        return out
+    }
+}

@@ -235,7 +235,7 @@ struct ResultsOverlay: View {
                 .position(x: size.width / 2, y: size.height - 46 * scale)
 
             if let c = engine.menuCursor {
-                HandPointer(color: engine.menuOwner.map(PlayerPalette.color) ?? .white,
+                HandPointer(color: engine.pointerColor,
                             progress: engine.menuHover != nil ? engine.menuHoverProgress : 0,
                             hold: engine.pickHold, scale: scale)
                     .position(x: c.x * size.width, y: c.y * size.height)
