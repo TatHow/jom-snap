@@ -5,12 +5,20 @@ struct Track {
     let id: Int
     var pose: Pose
     var lastSeen: Double
+    /// The tracker's frame count when this track last matched a body.
+    var lastFrame: Int
 }
 
 final class Tracker {
     private(set) var tracks: [Int: Track] = [:]
     /// People in frame that are not matched to a player this frame.
     private(set) var unassigned: [Pose] = []
+    /// Camera frames tracked so far. How long someone has been lost is counted in frames, not seconds: when
+    /// the main thread is busy for a moment (the first spoken line can hold it for seconds), no frames arrive,
+    /// and counting that time would make every player "lost" at once.
+    private(set) var frame = 0
+    /// About a second of frames (30 a second; 24 when the phone is warm).
+    static let shortGap = 30
 
     func reset() {
         tracks = [:]
@@ -19,15 +27,17 @@ final class Tracker {
 
     /// `allowNew` is only true on the "Who's playing?" screen, where everyone in frame gets a track while their
     /// face is checked. Once the players are locked, nobody new gets a track, and a player lost for more than
-    /// a second is never picked back up by position: only `attach`, after face recognition found them, brings
-    /// them back. So a stranger walking into the spot where a player vanished can't take over their score.
+    /// `shortGap` frames (about a second) is never picked back up by position: only `attach`, after face
+    /// recognition found them, brings them back. So a stranger walking into the spot where a player vanished
+    /// can't take over their score.
     func update(poses: [Pose], now: Double, allowNew: Bool, maxTracks: Int) {
+        frame += 1
         var pairs: [(cost: CGFloat, track: Int, pose: Int)] = []
         for (id, tr) in tracks {
-            let age = now - tr.lastSeen
+            let missed = frame - tr.lastFrame - 1
             // A moment out of view (a fast move, someone walking past) is still the same person.
             // While identifying, someone out of view for a while can come back from further away.
-            let limit: CGFloat = age <= 1.0 ? 0.22 : (allowNew ? 0.45 : 0)
+            let limit: CGFloat = missed <= Self.shortGap ? 0.22 : (allowNew ? 0.45 : 0)
             guard limit > 0 else { continue }
             for (pi, p) in poses.enumerated() {
                 let d = hypot(p.center.x - tr.pose.center.x, p.center.y - tr.pose.center.y)
@@ -44,6 +54,7 @@ final class Tracker {
             usedPoses.insert(pair.pose)
             tracks[pair.track]?.pose = poses[pair.pose]
             tracks[pair.track]?.lastSeen = now
+            tracks[pair.track]?.lastFrame = frame
         }
 
         var rest = poses.enumerated().filter { !usedPoses.contains($0.offset) }.map(\.element)
@@ -51,7 +62,7 @@ final class Tracker {
         unassigned = []
         for p in rest {
             if allowNew, tracks.count < maxTracks, p.isFullEnough, let id = (0..<maxTracks).first(where: { tracks[$0] == nil }) {
-                tracks[id] = Track(id: id, pose: p, lastSeen: now)
+                tracks[id] = Track(id: id, pose: p, lastSeen: now, lastFrame: frame)
             } else if p.points.count >= 5 {
                 // Five points is enough for a face (nose, eyes, ears), which is all finding a player again needs.
                 unassigned.append(p)
@@ -59,8 +70,9 @@ final class Tracker {
         }
     }
 
-    func prune(now: Double, maxAge: Double) {
-        tracks = tracks.filter { now - $0.value.lastSeen <= maxAge }
+    /// Drops tracks that haven't matched anyone for more than `maxMissed` frames.
+    func prune(maxMissed: Int) {
+        tracks = tracks.filter { frame - $0.value.lastFrame <= maxMissed }
     }
 
     func keepOnly(_ ids: Set<Int>) {
@@ -70,8 +82,8 @@ final class Tracker {
     /// Face recognition found two players' people the wrong way round: swap what each track follows.
     func swap(_ a: Int, _ b: Int) {
         guard let ta = tracks[a], let tb = tracks[b] else { return }
-        tracks[a] = Track(id: a, pose: tb.pose, lastSeen: tb.lastSeen)
-        tracks[b] = Track(id: b, pose: ta.pose, lastSeen: ta.lastSeen)
+        tracks[a] = Track(id: a, pose: tb.pose, lastSeen: tb.lastSeen, lastFrame: tb.lastFrame)
+        tracks[b] = Track(id: b, pose: ta.pose, lastSeen: ta.lastSeen, lastFrame: ta.lastFrame)
     }
 
     /// Face recognition found a lost player on a body nobody is following: the track follows that body again.
@@ -79,14 +91,14 @@ final class Tracker {
     /// False if the player was found some other way meanwhile, or the body is gone.
     @discardableResult
     func attach(_ id: Int, near: CGPoint, now: Double) -> Bool {
-        guard let tr = tracks[id], now - tr.lastSeen > 0.3 else { return false }
+        guard let tr = tracks[id], frame - tr.lastFrame >= 5 else { return false }
         var best: (index: Int, d: CGFloat)?
         for (i, p) in unassigned.enumerated() {
             let d = hypot(p.center.x - near.x, p.center.y - near.y)
             if d < 0.15 && d < (best?.d ?? .greatestFiniteMagnitude) { best = (i, d) }
         }
         guard let best else { return false }
-        tracks[id] = Track(id: id, pose: unassigned[best.index], lastSeen: now)
+        tracks[id] = Track(id: id, pose: unassigned[best.index], lastSeen: now, lastFrame: frame)
         unassigned.remove(at: best.index)
         return true
     }
@@ -95,7 +107,7 @@ final class Tracker {
     func renumber(_ map: [Int: Int]) {
         var out: [Int: Track] = [:]
         for (old, new) in map {
-            if let t = tracks[old] { out[new] = Track(id: new, pose: t.pose, lastSeen: t.lastSeen) }
+            if let t = tracks[old] { out[new] = Track(id: new, pose: t.pose, lastSeen: t.lastSeen, lastFrame: t.lastFrame) }
         }
         tracks = out
     }

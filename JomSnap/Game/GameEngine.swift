@@ -201,7 +201,7 @@ final class GameEngine: ObservableObject {
     private func syncPlayers(now: Double) {
         var list = players
         if phase == .identify {
-            tracker.prune(now: now, maxAge: 1.5)
+            tracker.prune(maxMissed: 45)  // about 1.5 s of frames
             let ids = Set(tracker.tracks.keys)
             list.removeAll { !ids.contains($0.id) }
             // A slot number can be reused by a different person, so forget face data for slots that left.
@@ -1180,7 +1180,11 @@ final class GameEngine: ObservableObject {
     private func updatePointer(_ now: Double) -> CGPoint? {
         guard let host = mainPlayer, let pose = host.pose,
               let hand = Gestures.pointingHand(pose, mirrored: settings.mirrorView) else {
-            if now - ownerActiveAt > 0.4 { resetPointer() }
+            if now - ownerActiveAt > 0.4 {
+                resetPointer()
+                // A lowered hand counts as taking it off the tiles.
+                pointerNeedsRelease = false
+            }
             return nil
         }
         ownerActiveAt = now
