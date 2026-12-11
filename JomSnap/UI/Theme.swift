@@ -58,30 +58,6 @@ struct PillBanner: View {
     }
 }
 
-/// Big round countdown badge.
-struct CountdownBadge: View {
-    let number: Int
-    let size: CGFloat
-    let pulse: Double
-
-    var body: some View {
-        // Laid out at the size of the pop (1.08) and scaled down between pops, never above 1, so the
-        // number stays sharp.
-        let big = size * 1.08
-        Text("\(number)")
-            .font(Theme.font(big * 0.62, .black))
-            .foregroundStyle(Theme.navy)
-            .frame(width: big, height: big)
-            .background(
-                Circle().fill(Theme.sun)
-                    .overlay(Circle().stroke(Color.white, lineWidth: big * 0.07))
-                    .shadow(color: Theme.navy.opacity(0.45), radius: 0, x: 0, y: big * 0.06)
-            )
-            .scaleEffect((1 + 0.08 * CGFloat(max(0, 1 - pulse))) / 1.08)
-            .frame(width: size, height: size)
-    }
-}
-
 /// Chunky rounded progress bar.
 struct ChunkyBar: View {
     let value: Double

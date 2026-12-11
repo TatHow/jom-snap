@@ -190,6 +190,8 @@ final class SuperSaveMode: GameMode {
                                        alpha: fade * 0.8, angle: since * 400))
                 }
             } else if let pl = place(s, t) {
+                // Bombs carry a "don't touch" mark, so nobody saves one by mistake.
+                if s.bomb { out.append(.avoid(center: pl.0, size: pl.1 * 3.2)) }
                 out.append(.sprite(name: s.sprite, center: pl.0, size: pl.1 * 2, alpha: 1, angle: (t - s.launch) * 360))
             }
         }
@@ -381,6 +383,8 @@ final class PopUpPalsMode: GameMode {
                 // The holes of the first pals.
                 if p.up < 1.5 { out.append(.pal(center: p.center, radius: radius, sprite: p.sprite, rise: 0, state: 0)) }
             } else if t >= p.up - 0.4 && t <= p.down + 0.2 {
+                // Spiky saws carry a "don't touch" mark while they're up.
+                if p.kind == .spiky && rise(p, t) > 0.3 { out.append(.avoid(center: p.center, size: radius * 2.6)) }
                 out.append(.pal(center: p.center, radius: radius, sprite: p.sprite, rise: rise(p, t), state: 0))
             }
         }

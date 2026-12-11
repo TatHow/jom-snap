@@ -72,6 +72,7 @@ struct GameCanvas: View {
                 background
                 shapesLayer
                 overlayCanvas
+                lightning
                 PlayerTagsLayer(engine: engine, size: world, scale: scale)
                 if engine.phase == .reveal, let snap = engine.snapshot { revealLabels(snap) }
             }
@@ -80,18 +81,19 @@ struct GameCanvas: View {
             .position(x: size.width / 2, y: size.height / 2)
             .frame(width: size.width, height: size.height)
             .clipped()
-            if engine.mode.kind == .statueTag && (engine.phase == .telegraph || engine.phase == .live) {
-                let c = engine.phase == .telegraph ? Color(red: 0.2, green: 0.9, blue: 0.45) : Color(red: 1, green: 0.23, blue: 0.3)
+            // Statue Tag: a green border while everyone dances, red while a watcher looks.
+            if let freezing = engine.mode.freezing, engine.phase == .telegraph || engine.phase == .live {
+                let c = freezing ? Color(red: 1, green: 0.23, blue: 0.3) : Color(red: 0.2, green: 0.9, blue: 0.45)
                 Rectangle().strokeBorder(c, lineWidth: 18 * scale)
                     .shadow(color: c, radius: 30 * scale)
                     .allowsHitTesting(false)
             }
             hud
-            SplashLayer(engine: engine, scale: scale)
+            JomSnapLayer(engine: engine, scale: scale, size: size)
             phaseOverlay
             PausingMeter(engine: engine, scale: scale)
             if engine.isPaused { PausedOverlay(by: engine.pausedBy, scale: scale) }
-            Color.white.opacity(engine.flash).allowsHitTesting(false)
+            snapFlash
             if let toast = engine.toast {
                 Text(toast)
                     .font(.system(size: 34 * scale, weight: .heavy, design: .rounded))
@@ -106,6 +108,27 @@ struct GameCanvas: View {
         .environment(\.portraitLayout, portrait)
         .onAppear { if engine.portraitLayout != portrait { engine.portraitLayout = portrait } }
         .onChange(of: portrait) { _, p in engine.portraitLayout = p }
+    }
+
+    /// The SNAP! moment on the whole screen: the camera shutter, or Boss Battle's lightning flash.
+    @ViewBuilder private var snapFlash: some View {
+        let since = engine.clock - engine.snapAt
+        if since >= 0 {
+            if engine.mode.kind.thunderSnap {
+                if since < StormFlash.length { StormFlash(t: since) }
+            } else if since < ShutterFlash.length {
+                ShutterFlash(t: since)
+            }
+        }
+    }
+
+    /// Boss Battle: the lightning bolts of the snap, in the camera world.
+    @ViewBuilder private var lightning: some View {
+        let since = engine.clock - engine.snapAt
+        if engine.mode.kind.thunderSnap, frozen, since >= 0, since < LightningLayer.length, let snap = engine.snapshot {
+            LightningLayer(items: snap.items, t: since)
+                .frame(width: world.width, height: world.height)
+        }
     }
 
     @ViewBuilder private var background: some View {
@@ -234,10 +257,8 @@ struct GameCanvas: View {
                         .transition(.scale(scale: 0.3).combined(with: .opacity))
                 }
                 Spacer()
-                if engine.phase == .live && !engine.mode.hidesCountdown && !quietLive {
-                    liveCountdown(120 * scale)
-                        .padding(.bottom, 24 * scale)
-                } else if engine.phase == .telegraph {
+                // Getting ready: a bar fills up. Statue Tag has none: the watchers turning are the only warning.
+                if engine.phase == .telegraph && engine.mode.freezing == nil {
                     ChunkyBar(value: engine.progress, width: 460 * scale, height: 30 * scale)
                         .padding(.bottom, 36 * scale)
                 }
@@ -247,25 +268,14 @@ struct GameCanvas: View {
     }
 
     /// Dodge & Grab keeps the middle of the screen clear while playing: boxes and stars can be anywhere, and
-    /// the big banner or countdown in front of one hid it. Its banner goes once GO! is over, and the countdown
-    /// moves up into the top bar.
+    /// the big banner in front of one hid it. Its banner goes a moment into the round.
     private var quietLive: Bool { engine.phase == .live && engine.mode.quietLiveHUD }
-
-    private func liveCountdown(_ size: CGFloat) -> some View {
-        let left = engine.phaseDuration - engine.elapsed
-        return CountdownBadge(number: max(0, Int(ceil(left))), size: size, pulse: left - floor(left))
-    }
 
     private var topBar: some View {
         topBarLayout {
             modeCard
             if !portrait { Spacer() }
-            if quietLive && !portrait {
-                liveCountdown(76 * scale)
-                Spacer()
-            }
             scoreChips
-            if quietLive && portrait { liveCountdown(76 * scale) }
         }
         .padding(.horizontal, 28 * scale).padding(.top, 16 * scale)
     }
@@ -460,9 +470,15 @@ struct PlayerTagsLayer: View {
                 UnknownTag(text: "Not a player yet", scale: scale).opacity(0.8)
             }
         } else {
-            PlayerTag(player: p, scale: scale)
+            PlayerTag(player: p, tally: tally(p), scale: scale)
                 .opacity(engine.phase == .setup || engine.phase == .results ? 0.7 : 1)
         }
+    }
+
+    /// Round points so far, in games that score as they go (Statue Tag's dance points).
+    private func tally(_ p: Player) -> Int? {
+        guard engine.phase == .telegraph || engine.phase == .live else { return nil }
+        return engine.mode.tally[p.id]
     }
 
     private func tagPoint(_ head: CGPoint, pose: Pose?) -> CGPoint {
@@ -477,6 +493,8 @@ struct PlayerTag: View {
     let player: Player
     /// On "Who's playing?": a green tick on the picture once the player is found.
     var found = false
+    /// Round points so far, beside the picture, in games that score as they go.
+    var tally: Int? = nil
     let scale: CGFloat
 
     var body: some View {
@@ -484,6 +502,9 @@ struct PlayerTag: View {
             AvatarView(player: player, size: 58 * scale)
                 .overlay(alignment: .bottomTrailing) {
                     if found { FoundTick(size: 24 * scale).offset(x: 6 * scale, y: 2 * scale) }
+                }
+                .overlay(alignment: .trailing) {
+                    if let tally { tallyChip(tally).offset(x: 52 * scale) }
                 }
             Text(player.name)
                 .font(Theme.font(17 * scale, .black))
@@ -494,6 +515,19 @@ struct PlayerTag: View {
                 .background(Capsule().fill(player.color))
         }
         .shadow(color: Theme.navy.opacity(0.4), radius: 0, x: 0, y: 3 * scale)
+    }
+
+    private func tallyChip(_ n: Int) -> some View {
+        HStack(spacing: 3 * scale) {
+            Image(systemName: "star.fill").font(.system(size: 15 * scale, weight: .black)).foregroundStyle(Theme.sun)
+            Text("\(n)").font(Theme.font(22 * scale, .black)).foregroundStyle(Theme.navy)
+                .contentTransition(.numericText())
+        }
+        .padding(.horizontal, 9 * scale).padding(.vertical, 3 * scale)
+        .background(Capsule().fill(Color.white))
+        .overlay(Capsule().stroke(player.color, lineWidth: 3 * scale))
+        .fixedSize()
+        .animation(.spring(response: 0.3, dampingFraction: 0.6), value: n)
     }
 }
 

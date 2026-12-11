@@ -137,6 +137,9 @@ struct StageTile: View {
     }
 }
 
+/// Points after each round: every player's line, what they touched or did and what it was worth (Kelvin,
+/// 2026-12-11: "include what was touched and the points added or deducted"), then the round's points and the
+/// running score. The lines come from the round's results (`RoundResult.lines`) and add up to the round's points.
 struct ScoreboardOverlay: View {
     @ObservedObject var engine: GameEngine
     let scale: CGFloat
@@ -144,40 +147,123 @@ struct ScoreboardOverlay: View {
     let title: String
 
     private let medals = ["🥇", "🥈", "🥉", "🎈"]
+    static let plusGreen = Color(red: 0.05, green: 0.62, blue: 0.4)
+
+    private var rowWidth: CGFloat { min(1160 * scale, maxWidth) }
+    /// Room left for the lines once the medal, picture and score are in.
+    private var linesWidth: CGFloat { max(160 * scale, rowWidth - 420 * scale) }
 
     var body: some View {
-        VStack(spacing: 14 * scale) {
-            PillBanner(text: title, size: 40 * scale, fill: Theme.sky)
+        VStack(spacing: 10 * scale) {
+            PillBanner(text: title, size: 36 * scale, fill: Theme.sky)
             ForEach(Array(engine.scoreboardOrder.enumerated()), id: \.element) { rank, id in
                 if let p = engine.players.first(where: { $0.id == id }) {
-                    HStack(spacing: 16 * scale) {
-                        Text(medals[min(rank, medals.count - 1)]).font(.system(size: 40 * scale))
-                        AvatarView(player: p, size: 68 * scale)
-                        Text(p.name).font(Theme.font(32 * scale, .black)).foregroundStyle(Theme.navy)
-                        if p.cleanStreak == 2 {
-                            Label("1 more clean: +\(GameEngine.fireBonus)!", systemImage: "flame.fill")
-                                .font(Theme.font(18 * scale, .black)).foregroundStyle(.white)
-                                .padding(.horizontal, 10 * scale).padding(.vertical, 4 * scale)
-                                .background(Capsule().fill(Color.orange))
-                        }
-                        Spacer()
-                        if p.lastDelta != 0 {
-                            Text(p.lastDelta > 0 ? "+\(p.lastDelta)" : "\(p.lastDelta)")
-                                .font(Theme.font(26 * scale, .black))
-                                .foregroundStyle(p.lastDelta > 0 ? Theme.mint : Theme.coral)
-                        }
-                        Text("\(p.score)")
-                            .font(Theme.font(42 * scale, .black))
-                            .foregroundStyle(.white)
-                            .frame(minWidth: 100 * scale)
-                            .padding(.vertical, 4 * scale)
-                            .background(Capsule().fill(p.color))
-                    }
-                    .padding(.horizontal, 22 * scale).padding(.vertical, 8 * scale)
-                    .partyCard(p.color, radius: 26 * scale, scale: scale)
-                    .frame(width: min(780 * scale, maxWidth))
+                    row(p, rank: rank)
                 }
             }
+        }
+    }
+
+    private func row(_ p: Player, rank: Int) -> some View {
+        let lines = engine.snapshot?.results[p.id]?.lines ?? []
+        return HStack(spacing: 14 * scale) {
+            Text(medals[min(rank, medals.count - 1)]).font(.system(size: 36 * scale))
+            AvatarView(player: p, size: 62 * scale)
+            VStack(alignment: .leading, spacing: 6 * scale) {
+                HStack(spacing: 10 * scale) {
+                    Text(p.name).font(Theme.font(28 * scale, .black)).foregroundStyle(Theme.navy).lineLimit(1)
+                    if p.cleanStreak == 2 {
+                        Label("1 more clean: +\(GameEngine.fireBonus)!", systemImage: "flame.fill")
+                            .font(Theme.font(17 * scale, .black)).foregroundStyle(.white)
+                            .padding(.horizontal, 10 * scale).padding(.vertical, 3 * scale)
+                            .background(Capsule().fill(Color.orange))
+                            .fixedSize()
+                    }
+                }
+                FlowLayout(spacing: 8 * scale, rowSpacing: 6 * scale) {
+                    ForEach(Array(lines.enumerated()), id: \.offset) { k, line in
+                        // The lines pop in one after another.
+                        let shown = engine.elapsed > 0.25 + 0.15 * Double(k)
+                        chip(line)
+                            .scaleEffect(shown ? 1 : 0.5)
+                            .opacity(shown ? 1 : 0)
+                            .animation(Theme.bounce, value: shown)
+                    }
+                }
+            }
+            .frame(width: linesWidth, alignment: .leading)
+            Spacer(minLength: 0)
+            Text(Self.signed(p.lastDelta))
+                .font(Theme.font(30 * scale, .black))
+                .foregroundStyle(p.lastDelta > 0 ? Self.plusGreen : (p.lastDelta < 0 ? AvoidMark.red : Theme.navy.opacity(0.4)))
+                .fixedSize()
+            Text("\(p.score)")
+                .font(Theme.font(40 * scale, .black))
+                .foregroundStyle(.white)
+                .frame(minWidth: 96 * scale)
+                .padding(.vertical, 3 * scale)
+                .background(Capsule().fill(p.color))
+        }
+        .padding(.horizontal, 20 * scale).padding(.vertical, 8 * scale)
+        .frame(width: rowWidth)
+        .partyCard(p.color, radius: 26 * scale, scale: scale)
+    }
+
+    /// One line: a picture of what was touched (or a symbol), what happened, and the points, green or red.
+    private func chip(_ line: ScoreLine) -> some View {
+        let color: Color = line.points > 0 ? Self.plusGreen : (line.points < 0 ? AvoidMark.red : Theme.navy.opacity(0.35))
+        return HStack(spacing: 6 * scale) {
+            if let art = line.art {
+                Image(art).resizable().interpolation(.high).scaledToFit().frame(width: 30 * scale, height: 30 * scale)
+            } else if let symbol = line.symbol {
+                Image(systemName: symbol).font(.system(size: 18 * scale, weight: .black)).foregroundStyle(color)
+                    .frame(width: 30 * scale, height: 30 * scale)
+            }
+            Text(line.text).font(Theme.font(19 * scale, .heavy)).foregroundStyle(Theme.navy).lineLimit(1).fixedSize()
+            Text(Self.signed(line.points)).font(Theme.font(21 * scale, .black)).foregroundStyle(color).fixedSize()
+        }
+        .padding(.leading, 6 * scale).padding(.trailing, 12 * scale).padding(.vertical, 3 * scale)
+        .background(Capsule().fill(Theme.navy.opacity(0.06)))
+        .overlay(Capsule().stroke(color.opacity(0.9), lineWidth: 2.5 * scale))
+    }
+
+    static func signed(_ n: Int) -> String { n > 0 ? "+\(n)" : (n < 0 ? "−\(-n)" : "0") }
+}
+
+/// Lays its views out in rows, starting a new row when one is full (the points screen's lines).
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 8
+    var rowSpacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxW = proposal.width ?? .infinity
+        var x: CGFloat = 0, y: CGFloat = 0, rowH: CGFloat = 0, widest: CGFloat = 0
+        for v in subviews {
+            let s = v.sizeThatFits(.unspecified)
+            if x > 0 && x + s.width > maxW {
+                y += rowH + rowSpacing
+                x = 0
+                rowH = 0
+            }
+            widest = max(widest, x + s.width)
+            x += s.width + spacing
+            rowH = max(rowH, s.height)
+        }
+        return CGSize(width: min(widest, maxW), height: y + rowH)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX, y = bounds.minY, rowH: CGFloat = 0
+        for v in subviews {
+            let s = v.sizeThatFits(.unspecified)
+            if x > bounds.minX && x + s.width > bounds.maxX {
+                y += rowH + rowSpacing
+                x = bounds.minX
+                rowH = 0
+            }
+            v.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(s))
+            x += s.width + spacing
+            rowH = max(rowH, s.height)
         }
     }
 }

@@ -318,9 +318,9 @@ enum DrawItem {
     case box(CGRect, solid: Bool, alpha: Double, look: BoxLook)
     case goodie(center: CGPoint, radius: CGFloat, solid: Bool, collected: Bool)
     case facePrompt(Int, live: Bool)
-    /// Statue Tag: one watcher (0...4, one per world), how far it has turned to face the players (0 = its back,
-    /// 1 = facing them), which of the `count` watchers it is (they stand in a row along the top), and from stage 7
-    /// the pose to freeze in (shown once, under the watchers).
+    /// Statue Tag: one watcher (0...4, a StatueWatcher), how far it has turned to face the players (0 = its back,
+    /// 1 = facing them, negative while it turns back again), which of the `count` watchers it is (they stand in a
+    /// row along the top), and from stage 7 the pose to freeze in (on the first watcher's item only).
     case watcher(look: Int, facing: Double, slot: Int, count: Int, card: [Joint: CGPoint], label: String)
     /// Hole in the Wall: a wall with body-shaped holes, one per player. `owners` holds each hole's player slot
     /// (-1 = nobody), so the hole is outlined in that player's color. `approach` 0...1 grows the wall toward the
@@ -346,8 +346,9 @@ enum DrawItem {
     case slam(CGRect, warn: Bool, alpha: Double, crate: String?)
     /// Rhythm Dodge: beat counter and combo.
     case beatMeter(beat: Int, total: Int, combo: Int)
-    /// Boss Battle: the boss, its health (0...1) and which boss of the match it is.
-    case boss(center: CGPoint, size: CGFloat, hp: Double, level: Int, hurt: Bool, sprite: String)
+    /// Boss Battle: the boss, its health (0...1) and which boss of the match it is. `charge` 0...1 is how far it
+    /// has charged up its lightning (sparks and glow grow towards the snap).
+    case boss(center: CGPoint, size: CGFloat, hp: Double, level: Int, hurt: Bool, charge: Double, sprite: String)
     /// Boss Battle: a target to punch.
     case weakPoint(center: CGPoint, radius: CGFloat, hit: Bool, solid: Bool)
     /// Rubber Band Jump: the band at height y, the knot sweeping along it, and whether to jump (low) or duck (high).

@@ -118,8 +118,8 @@ enum StageBook {
                                 "A monster crowd", "Everything at once"]
         case .holeInWall: return ["Easy shapes", "A bit quicker", "New shapes", "Tighter holes", "The hole slides!",
                                   "It slides further", "Trickier shapes", "Faster walls", "Tightest holes", "Everything at once"]
-        case .statueTag: return ["Slow and steady", "Shorter green", "Longer freezes", "Stiller statues", "Fake turns!",
-                                 "Surprise timing", "Freeze in a pose!", "Harder poses", "Statues of steel", "Everything at once"]
+        case .statueTag: return ["One slow watcher", "Quicker turns", "Surprise timing", "Two watchers!", "Fake turns!",
+                                 "Sneaky pauses", "Freeze in a pose!", "Three watchers!", "Statues of steel", "Everything at once"]
         case .funnyFaces: return ["Easy faces", "Look to the side", "Winks join in", "Quicker faces", "Double faces!",
                                   "More doubles", "Faster faces", "Doubles every round", "Lightning faces", "Everything at once"]
         case .laserGrid: return ["Slow lasers", "One more laser", "A spinning laser", "Faster lasers", "Blinking lasers!",

@@ -25,8 +25,9 @@ struct ShapesLayer: View {
                     StarGoodie(solid: solid, collected: collected, time: frozen ? 0 : time)
                         .frame(width: radius * size.height * 2, height: radius * size.height * 2)
                         .position(pt(center))
-                case let .watcher(look, facing, card, label):
-                    WatcherView(look: look, facing: facing, card: card, label: label, scale: scale, time: frozen ? 0 : time)
+                case let .watcher(look, facing, slot, count, card, label):
+                    WatcherView(look: look, facing: facing, slot: slot, count: count, card: card, label: label,
+                                scale: scale, time: frozen ? 0 : time)
                         .frame(width: size.width, height: size.height)
                 case let .facePrompt(raw, live):
                     FacePromptCard(goal: FaceGoal(rawValue: raw) ?? .bigO, scale: scale * (live ? 0.7 : 1.15), time: time)
@@ -60,7 +61,8 @@ struct ShapesLayer: View {
 }
 
 /// A box buddy (Dodge & Grab): a rendered Kenney character filling its box, bobbing a little. While it's a
-/// warning it's see-through, with a dashed outline showing where it will be.
+/// warning it's see-through, with a dashed outline showing where it will be. The buddies stay cute, but carry a
+/// red "don't touch" mark (Kelvin, 2026-12-11: kids thought they had to catch the animals).
 struct BuddySprite: View {
     let look: BoxLook
     let solid: Bool
@@ -76,6 +78,9 @@ struct BuddySprite: View {
                         .overlay(RoundedRectangle(cornerRadius: m * 0.22)
                             .stroke(Color.white, style: StrokeStyle(lineWidth: max(2, m * 0.04), dash: [m * 0.12, m * 0.09])))
                 }
+                AvoidMark(time: time, badge: false)
+                    .frame(width: m * 1.12, height: m * 1.12)
+                    .opacity(solid ? 1 : 0.6)
                 Image(look.sprite)
                     .resizable()
                     .interpolation(.high)
@@ -85,9 +90,59 @@ struct BuddySprite: View {
                     .shadow(color: Theme.navy.opacity(solid ? 0.35 : 0), radius: 0, x: 0, y: m * 0.04)
                     .rotationEffect(.degrees(solid ? 4 * sin(time * 3 + Double(look.variant)) : 0))
                     .offset(y: solid ? CGFloat(sin(time * 5 + Double(look.variant) * 1.3)) * m * 0.03 : 0)
+                NoTouchBadge(size: max(18, m * 0.34))
+                    .opacity(solid ? 1 : 0.7)
+                    .frame(width: w, height: h, alignment: .topTrailing)
             }
             .frame(width: w, height: h)
         }
+    }
+}
+
+/// "Don't touch!": a red glow and a turning dashed red ring behind something to stay away from, and (with
+/// `badge`) a crossed-out hand on it. The cute animals and other things to avoid keep their looks; this tells
+/// kids they are not for catching (Kelvin, 2026-12-11).
+struct AvoidMark: View {
+    let time: Double
+    var badge = true
+
+    static let red = Color(red: 1, green: 0.22, blue: 0.28)
+
+    var body: some View {
+        GeometryReader { g in
+            let s = min(g.size.width, g.size.height)
+            ZStack {
+                Circle()
+                    .fill(RadialGradient(colors: [Self.red.opacity(0.5), Self.red.opacity(0.22), .clear],
+                                         center: .center, startRadius: s * 0.08, endRadius: s * 0.55))
+                    .scaleEffect(1 + 0.05 * CGFloat(sin(time * 6)))
+                Circle()
+                    .stroke(Self.red, style: StrokeStyle(lineWidth: max(3, s * 0.055), lineCap: .round, dash: [s * 0.15, s * 0.09]))
+                    .rotationEffect(.degrees(time * 70))
+                    .padding(s * 0.04)
+                if badge {
+                    NoTouchBadge(size: max(18, s * 0.3))
+                        .frame(width: s, height: s, alignment: .topTrailing)
+                }
+            }
+            .frame(width: g.size.width, height: g.size.height)
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+/// A red badge with a crossed-out hand: "don't touch".
+struct NoTouchBadge: View {
+    let size: CGFloat
+
+    var body: some View {
+        Image(systemName: "hand.raised.slash.fill")
+            .font(.system(size: size * 0.5, weight: .black))
+            .foregroundStyle(.white)
+            .frame(width: size, height: size)
+            .background(Circle().fill(AvoidMark.red))
+            .overlay(Circle().stroke(Color.white, lineWidth: max(2, size * 0.09)))
+            .shadow(color: Theme.navy.opacity(0.35), radius: 0, x: 0, y: size * 0.06)
     }
 }
 
@@ -122,52 +177,92 @@ struct StarGoodie: View {
     }
 }
 
-/// Statue Tag's watcher, at the top of the screen: its back while players dance, its face when it turns to
-/// catch them. A Kenney model rendered from the back and the front (two pictures), flipped like a card as it
-/// turns. From stage 7 it holds up the pose to freeze in.
+/// One of Statue Tag's watchers, in a row along the top of the screen: its back while players dance, its face
+/// when it turns round to catch them. A Kenney model rendered from the back and the front (two pictures), flipped
+/// like a card as it turns, slowly, so players see the turn coming (Kelvin, 2026-12-11: no timer). Its ring and
+/// word say what to do: green "Dance!", yellow "Uh-oh!" while it turns round, red "FREEZE!" while it looks.
+/// From stage 7 the first watcher's item also carries the pose to freeze in at the end.
 struct WatcherView: View {
     let look: Int
     let facing: Double
+    let slot: Int
+    let count: Int
     let card: [Joint: CGPoint]
     let label: String
     let scale: CGFloat
     let time: Double
+    @Environment(\.visibleWorld) private var visible
 
     private var watcher: StatueWatcher { StatueWatcher(rawValue: look) ?? .kid }
 
+    private enum Mood { case dance, uhOh, freeze }
+
+    private var mood: Mood {
+        let f = abs(facing)
+        if f >= 0.97 { return .freeze }
+        return facing >= 0.03 ? .uhOh : .dance
+    }
+
     var body: some View {
         GeometryReader { g in
-            let side = min(g.size.height * 0.3, g.size.width * 0.3)
-            let front = facing >= 0.5
-            let looking = facing >= 0.99
-            VStack(spacing: 6 * scale) {
-                ZStack {
-                    Circle().fill((looking ? Theme.coral : Theme.mint).opacity(0.35))
-                        .overlay(Circle().stroke(Color.white, lineWidth: 5 * scale))
-                    Image(front ? watcher.front : watcher.back)
-                        .resizable()
-                        .interpolation(.high)
-                        .scaledToFit()
-                        .padding(side * 0.06)
-                        // Turning round: squeezed flat halfway, like a card flipping over.
-                        .scaleEffect(x: max(0.08, CGFloat(abs(cos(facing * .pi)))), y: 1)
-                        .rotationEffect(.degrees(looking ? 0 : 3 * sin(time * 6)))
-                }
-                .frame(width: side, height: side)
-                .shadow(color: Theme.navy.opacity(0.4), radius: 0, x: 0, y: 6 * scale)
-                Text(looking ? "FREEZE!" : "Dance!")
-                    .font(Theme.font(30 * scale, .black))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 18 * scale).padding(.vertical, 4 * scale)
-                    .background(Capsule().fill(looking ? Theme.coral : Theme.mint))
-                    .overlay(Capsule().stroke(Color.white, lineWidth: 3 * scale))
-            }
-            .position(x: g.size.width / 2, y: side / 2 + g.size.height * 0.06)
+            let vis = CGRect(x: visible.minX * g.size.width, y: visible.minY * g.size.height,
+                             width: visible.width * g.size.width, height: visible.height * g.size.height)
+            let one = count <= 1
+            let side = min(vis.height * (one ? 0.27 : 0.21), vis.width * (one ? 0.3 : 0.2))
+            let xs: [CGFloat] = one ? [0.5] : (count == 2 ? [0.36, 0.64] : [0.27, 0.5, 0.73])
+            let x = vis.minX + vis.width * xs[max(0, min(slot, xs.count - 1))]
+            figure(side: side)
+                .position(x: x, y: vis.minY + vis.height * 0.11 + side / 2)
             if !card.isEmpty {
+                let wide = vis.width > vis.height
                 MirrorCard(points: card, color: -1, label: label, scale: scale * 0.75)
-                    .position(x: g.size.width * (g.size.width > g.size.height ? 0.85 : 0.5),
-                              y: g.size.height * (g.size.width > g.size.height ? 0.36 : 0.5))
+                    .position(x: vis.minX + vis.width * (wide ? 0.87 : 0.5), y: vis.minY + vis.height * (wide ? 0.58 : 0.62))
             }
+        }
+    }
+
+    private var ringColor: Color {
+        switch mood {
+        case .dance: return Theme.mint
+        case .uhOh: return Theme.sun
+        case .freeze: return Theme.coral
+        }
+    }
+
+    private var word: String {
+        switch mood {
+        case .dance: return "Dance!"
+        case .uhOh: return "Uh-oh!"
+        case .freeze: return "FREEZE!"
+        }
+    }
+
+    private func figure(side: CGFloat) -> some View {
+        let f = abs(facing)
+        let front = f >= 0.5
+        return VStack(spacing: 6 * scale) {
+            ZStack {
+                Circle().fill(ringColor.opacity(0.35))
+                    .overlay(Circle().stroke(Color.white, lineWidth: 5 * scale))
+                    .overlay(Circle().stroke(ringColor, lineWidth: 3 * scale).padding(5 * scale))
+                Image(front ? watcher.front : watcher.back)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFit()
+                    .padding(side * 0.06)
+                    // Turning round: squeezed flat halfway, like a card flipping over.
+                    .scaleEffect(x: max(0.08, CGFloat(abs(cos(f * .pi)))), y: 1)
+                    .rotationEffect(.degrees(mood == .dance ? 3 * sin(time * 6 + Double(slot)) : 0))
+            }
+            .frame(width: side, height: side)
+            .shadow(color: Theme.navy.opacity(0.4), radius: 0, x: 0, y: 6 * scale)
+            Text(word)
+                .font(Theme.font((count <= 1 ? 30 : 24) * scale, .black))
+                .foregroundStyle(mood == .uhOh ? Theme.navy : .white)
+                .padding(.horizontal, 16 * scale).padding(.vertical, 4 * scale)
+                .background(Capsule().fill(ringColor))
+                .overlay(Capsule().stroke(Color.white, lineWidth: 3 * scale))
+                .fixedSize()
         }
     }
 }

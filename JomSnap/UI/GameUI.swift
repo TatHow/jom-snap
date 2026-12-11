@@ -133,42 +133,333 @@ struct Snappy: View {
     }
 }
 
-// MARK: - GO! and SNAP! splashes
+// MARK: - Joooom... SNAP!
 
-struct SplashLayer: View {
+/// "Joooom... SNAP!" along the bottom of the screen (Kelvin, 2026-12-11), in place of the 3-2-1 countdown and the
+/// big GO! in the middle, which hid the game. Through the live part of a round the word stretches, an "o" at a
+/// time with a rising note each (GameEngine.jomStretch), so its length shows how close the snap is. At the
+/// snapshot "SNAP!" slams in after it, while the shutter closes and opens on the photo (ShutterFlash).
+/// Boss Battle says "Ohhhhh SNAP!" instead, in crackling electric letters, and its snap is a lightning strike.
+struct JomSnapLayer: View {
     @ObservedObject var engine: GameEngine
     let scale: CGFloat
+    let size: CGSize
+    @Environment(\.portraitLayout) private var portrait
+
+    private var sinceSnap: Double { engine.clock - engine.snapAt }
+    /// The SNAP! part stays up a moment into the reveal.
+    private var snapping: Bool { sinceSnap >= 0 && sinceSnap < 1.6 && (engine.phase == .snapshot || engine.phase == .reveal) }
+    /// Letter size: the whole "Jooo...om SNAP!" fits across the screen (about 11 letters wide).
+    private var letter: CGFloat { min((portrait ? 64 : 78) * scale, size.width * 0.9 / 11.6) }
+    private static let oColors: [Color] = [Theme.sun, Color(red: 1, green: 0.6, blue: 0.15), Theme.coral,
+                                           Color(red: 1, green: 0.35, blue: 0.7), Color(red: 0.6, green: 0.4, blue: 1),
+                                           Color(red: 0.25, green: 0.72, blue: 1)]
+    /// Boss Battle's letters: lightning yellow, white and electric blues.
+    private static let boltColors: [Color] = [Theme.sun, Color(red: 0.55, green: 0.95, blue: 1), .white,
+                                              Color(red: 0.7, green: 0.62, blue: 1)]
+    static let electric = Color(red: 0.35, green: 0.85, blue: 1)
+    private var thunder: Bool { engine.mode.kind.thunderSnap }
 
     var body: some View {
-        ZStack {
-            if engine.phase == .live && engine.elapsed < 0.9 {
-                splash("GO!", colors: [Theme.mint, Color(red: 0.1, green: 0.7, blue: 0.5)], t: engine.elapsed / 0.9)
-            } else if engine.phase == .snapshot {
-                splash("SNAP!", colors: [Theme.sun, Color(red: 1, green: 0.55, blue: 0.1)], t: min(1, engine.elapsed / 0.9))
+        ZStack(alignment: .bottomLeading) {
+            if let stretch = engine.jomStretch {
+                word(stretch: stretch, snap: nil)
+            } else if snapping {
+                word(stretch: 1, snap: sinceSnap)
+            }
+        }
+        .frame(width: size.width, height: size.height, alignment: .bottomLeading)
+        .allowsHitTesting(false)
+    }
+
+    private func word(stretch: Double, snap: Double?) -> some View {
+        let steps = GameEngine.jomSteps
+        let step = min(steps, Int(stretch * Double(steps)))
+        // How far the newest "o" has popped in (it grows to full size, never past it, so it stays sharp).
+        let pop = snap == nil ? min(1, 0.55 + (stretch * Double(steps) - Double(step)) * 3) : 1
+        let f = letter
+        let t = engine.clock
+        let fade = snap.map { $0 > 1.2 ? max(0, 1 - ($0 - 1.2) / 0.4) : 1 } ?? 1
+        return HStack(alignment: .lastTextBaseline, spacing: 0) {
+            glyph(thunder ? "O" : "J", color: .white, size: f)
+            ForEach(0...step, id: \.self) { i in
+                letter(i, newest: i == step ? pop : 1, size: f, time: t)
+            }
+            if !thunder { glyph("m", color: .white, size: f).padding(.leading, -f * 0.06) }
+            if let snap {
+                Group {
+                    if thunder { boltWord(snap, size: f) } else { snapWord(snap, size: f) }
+                }
+                .padding(.leading, f * 0.35)
+            }
+        }
+        .padding(.leading, 30 * scale)
+        .padding(.bottom, 12 * scale)
+        .opacity(fade)
+    }
+
+    /// One "o" of "Joooom" riding a little wave, or one "h" of "Ohhhhh" crackling with electricity.
+    @ViewBuilder private func letter(_ i: Int, newest pop: Double, size f: CGFloat, time t: Double) -> some View {
+        if thunder {
+            // Each h jitters on its own and glows electric blue.
+            let jx = CGFloat(sin(t * 53 + Double(i) * 7.1)) * f * 0.03
+            let jy = CGFloat(cos(t * 47 + Double(i) * 3.3)) * f * 0.04
+            glyph("h", color: Self.boltColors[i % Self.boltColors.count], size: f)
+                .shadow(color: Self.electric.opacity(0.9), radius: f * 0.12)
+                .scaleEffect(pop, anchor: .bottom)
+                .offset(x: jx, y: jy)
+                .padding(.leading, -f * 0.06)
+        } else {
+            glyph("o", color: Self.oColors[i % Self.oColors.count], size: f)
+                .scaleEffect(pop, anchor: .bottom)
+                // A little wave runs along the o's.
+                .offset(y: CGFloat(sin(t * 9 - Double(i) * 0.7)) * f * 0.05)
+                .padding(.leading, -f * 0.08)
+        }
+    }
+
+    private func glyph(_ c: String, color: Color, size: CGFloat) -> some View {
+        Text(c)
+            .font(Theme.font(size, .black))
+            .foregroundStyle(color)
+            .outlined(Theme.navy, width: max(2, size * 0.055))
+            .fixedSize()
+    }
+
+    /// SNAP! in a burst: it slams in (growing to full size and no further) and shakes for a moment.
+    private func snapWord(_ t: Double, size f: CGFloat) -> some View {
+        let grow = min(1, 0.4 + t * 5)
+        let shake = CGFloat(sin(t * 70)) * f * 0.05 * CGFloat(max(0, 1 - t * 3))
+        return ZStack {
+            BurstShape(points: 12)
+                .fill(LinearGradient(colors: [Theme.sun, Color(red: 1, green: 0.5, blue: 0.1)], startPoint: .top, endPoint: .bottom))
+                .overlay(BurstShape(points: 12).stroke(Color.white, lineWidth: max(3, f * 0.07)))
+                .frame(width: f * 4.1, height: f * 1.75)
+            Text("SNAP!")
+                .font(Theme.font(f * 1.05, .black))
+                .foregroundStyle(.white)
+                .outlined(Theme.navy, width: max(2, f * 0.06))
+                .fixedSize()
+        }
+        .scaleEffect(grow)
+        .offset(x: shake)
+    }
+
+    /// Boss Battle's SNAP!: white letters in a jagged yellow burst with an electric blue edge and glow, shaking
+    /// as the lightning strikes.
+    private func boltWord(_ t: Double, size f: CGFloat) -> some View {
+        let grow = min(1, 0.4 + t * 5)
+        let shake = CGFloat(sin(t * 80)) * f * 0.06 * CGFloat(max(0, 1 - t * 2.5))
+        let flicker = t < 0.3 ? (Int(t * 30) % 2 == 0 ? 1.0 : 0.75) : 1.0
+        return ZStack {
+            BurstShape(points: 9)
+                .fill(LinearGradient(colors: [.white, Theme.sun, Color(red: 1, green: 0.75, blue: 0.1)], startPoint: .top, endPoint: .bottom))
+                .overlay(BurstShape(points: 9).stroke(Self.electric, lineWidth: max(3, f * 0.08)))
+                .shadow(color: Self.electric, radius: f * 0.3)
+                .frame(width: f * 4.1, height: f * 1.85)
+            Text("SNAP!")
+                .font(Theme.font(f * 1.05, .black))
+                .foregroundStyle(Color(red: 0.25, green: 0.15, blue: 0.55))
+                .outlined(.white, width: max(2, f * 0.06))
+                .fixedSize()
+        }
+        .opacity(flicker)
+        .scaleEffect(grow)
+        .offset(x: shake)
+    }
+}
+
+/// The SNAP! moment, like a camera taking the picture: iris blades close in from the edges, open again on the
+/// frozen photo, and a white flash fades out. Only on screen; the picture itself was already taken.
+struct ShutterFlash: View {
+    /// Seconds since the snap.
+    let t: Double
+
+    static let length = 0.62
+
+    var body: some View {
+        Canvas { ctx, size in
+            // Closed by 0.09 s, held shut to 0.14 s, open again by 0.34 s.
+            let close: Double = t < 0.09 ? t / 0.09 : (t < 0.14 ? 1 : max(0, 1 - (t - 0.14) / 0.2))
+            if close > 0.001 {
+                let c = CGPoint(x: size.width / 2, y: size.height / 2)
+                let big = hypot(size.width, size.height) / 2 * 1.05
+                let eased = 1 - pow(1 - close, 2)
+                let r = big * CGFloat(1 - eased)
+                let n = 7
+                let turn = CGFloat(eased) * 0.9
+                let v: [CGPoint] = (0..<n).map { i in
+                    let a = turn + CGFloat(i) * 2 * .pi / CGFloat(n)
+                    return CGPoint(x: c.x + cos(a) * r, y: c.y + sin(a) * r)
+                }
+                // Blade i fills the space between the extensions of the aperture's edges at its two corners.
+                for i in 0..<n {
+                    let p0 = v[i], p1 = v[(i + 1) % n], prev = v[(i + n - 1) % n]
+                    func unit(_ a: CGPoint, _ b: CGPoint) -> CGPoint {
+                        let d = hypot(b.x - a.x, b.y - a.y)
+                        return d > 0.001 ? CGPoint(x: (b.x - a.x) / d, y: (b.y - a.y) / d)
+                                         : CGPoint(x: cos(turn + CGFloat(i) * 2 * .pi / CGFloat(n) + .pi / 2), y: sin(turn + CGFloat(i) * 2 * .pi / CGFloat(n) + .pi / 2))
+                    }
+                    let e0 = unit(prev, p0), e1 = unit(p0, p1)
+                    let far = big * 3
+                    var blade = Path()
+                    blade.move(to: p0)
+                    blade.addLine(to: p1)
+                    blade.addLine(to: CGPoint(x: p1.x + e1.x * far, y: p1.y + e1.y * far))
+                    blade.addLine(to: CGPoint(x: p0.x + e0.x * far, y: p0.y + e0.y * far))
+                    blade.closeSubpath()
+                    let shade = i % 2 == 0 ? Color(red: 0.16, green: 0.17, blue: 0.23) : Color(red: 0.22, green: 0.23, blue: 0.3)
+                    ctx.fill(blade, with: .color(shade))
+                    var edge = Path()
+                    edge.move(to: p0)
+                    edge.addLine(to: CGPoint(x: p0.x + e0.x * far, y: p0.y + e0.y * far))
+                    ctx.stroke(edge, with: .color(.white.opacity(0.18)), lineWidth: 2)
+                }
+            }
+            // The flash, as the shutter opens.
+            if t > 0.12 {
+                let flash = max(0, 0.85 * (1 - (t - 0.12) / 0.45))
+                if flash > 0 { ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.white.opacity(flash))) }
             }
         }
         .allowsHitTesting(false)
     }
+}
 
-    private func splash(_ text: String, colors: [Color], t: Double) -> some View {
-        // Laid out at its biggest (peak 1.05) and only ever scaled down, so the text stays sharp: SwiftUI
-        // draws text at its layout size and then scales the pixels. The text is kept straight for the same reason.
-        let peak = 1.05
-        let pop = (t < 0.25 ? 0.4 + 2.6 * t : 1.05 - 0.05 * t) / peak
-        let k = scale * peak
-        return ZStack {
-            BurstShape(points: 14)
-                .fill(LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom))
-                .overlay(BurstShape(points: 14).stroke(Color.white, lineWidth: 10 * k))
-                .frame(width: 520 * k, height: 340 * k)
-                .rotationEffect(.degrees(t * 25))
-            Text(text)
-                .font(Theme.font(150 * k, .black))
-                .foregroundStyle(.white)
-                .outlined(Theme.navy, width: 5 * k)
+/// Boss Battle's SNAP! on the whole screen: the room goes dark for a blink, then lightning lights it up twice,
+/// in a soft blue-white (bright, but no long strobe).
+struct StormFlash: View {
+    /// Seconds since the snap.
+    let t: Double
+
+    static let length = 0.8
+
+    private var dim: Double { t < 0.05 ? t / 0.05 * 0.45 : max(0, 0.45 * (1 - (t - 0.05) / 0.3)) }
+    private var light: Double {
+        switch t {
+        case ..<0.05: return 0
+        case ..<0.11: return 0.6
+        case ..<0.16: return 0.15
+        case ..<0.22: return 0.45
+        default: return max(0, 0.45 * (1 - (t - 0.22) / 0.5))
         }
-        .scaleEffect(pop)
-        .opacity(t > 0.8 ? (1 - t) * 5 : 1)
+    }
+
+    var body: some View {
+        ZStack {
+            Color(red: 0.08, green: 0.05, blue: 0.25).opacity(dim)
+            Color(red: 0.85, green: 0.93, blue: 1).opacity(light)
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+/// Boss Battle's SNAP!: lightning from the boss strikes every slam zone (Kelvin, 2026-12-11: "Snap also means
+/// thunder struck"). Drawn in the camera world over the frozen photo, from the snapshot's own shapes.
+struct LightningLayer: View {
+    let items: [DrawItem]
+    /// Seconds since the snap.
+    let t: Double
+
+    static let length = 0.9
+
+    /// Small repeatable random numbers, so a bolt keeps its shape from frame to frame.
+    private struct Seeded {
+        var state: UInt64
+        mutating func next() -> CGFloat {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            return CGFloat((state >> 33) % 10000) / 10000
+        }
+    }
+
+    /// A jagged line from a to b, zigzagging most in the middle.
+    private static func bolt(_ a: CGPoint, _ b: CGPoint, seed: UInt64, jag: CGFloat) -> [CGPoint] {
+        var rng = Seeded(state: seed &+ 99)
+        let n = 11
+        let dx = b.x - a.x, dy = b.y - a.y
+        let len = max(1, hypot(dx, dy))
+        let nx = -dy / len, ny = dx / len
+        var pts = [a]
+        for k in 1..<n {
+            let f = CGFloat(k) / CGFloat(n)
+            let off = (rng.next() - 0.5) * 2 * jag * (1 - abs(f - 0.5))
+            pts.append(CGPoint(x: a.x + dx * f + nx * off, y: a.y + dy * f + ny * off))
+        }
+        pts.append(b)
+        return pts
+    }
+
+    /// How bright the bolts are: a strike, a blink, a second strike, then they fade.
+    private var glow: Double {
+        switch t {
+        case ..<0.12: return 1
+        case ..<0.16: return 0.3
+        case ..<0.3: return 1
+        default: return max(0, 1 - (t - 0.3) / 0.6)
+        }
+    }
+
+    var body: some View {
+        Canvas { ctx, sz in
+            var from = CGPoint(x: sz.width / 2, y: 0)
+            var zones: [CGRect] = []
+            for item in items {
+                switch item {
+                case let .boss(center, side, _, _, _, _, _):
+                    from = CGPoint(x: center.x * sz.width, y: (center.y + side * 0.3) * sz.height)
+                case let .slam(r, warn, _, crate) where !warn && crate == nil:
+                    zones.append(CGRect(x: r.minX * sz.width, y: r.minY * sz.height, width: r.width * sz.width, height: r.height * sz.height))
+                default:
+                    break
+                }
+            }
+            let o = glow
+            guard o > 0.01 else { return }
+            // The bolt grows down in the first moment of the strike; the second strike takes a new path.
+            let grow = min(1, t / 0.07)
+            let strike: UInt64 = t < 0.16 ? 0 : 1
+            let electric = JomSnapLayer.electric
+            for (k, z) in zones.enumerated() {
+                let to = CGPoint(x: z.midX, y: z.maxY - z.height * 0.04)
+                let pts = Self.bolt(from, to, seed: UInt64(k) * 7 + strike, jag: max(z.width * 0.35, sz.height * 0.04))
+                let shown = max(2, Int((CGFloat(pts.count - 1) * CGFloat(grow)).rounded(.up)) + 1)
+                var path = Path()
+                path.addLines(Array(pts.prefix(shown)))
+                // Two little forks off the main bolt.
+                for (j, at) in [3, 6].enumerated() where at < shown - 1 {
+                    let a = pts[at]
+                    var rng = Seeded(state: UInt64(k * 31 + j) &+ strike)
+                    let side: CGFloat = j == 0 ? -1 : 1
+                    let b = CGPoint(x: a.x + side * z.width * (0.3 + 0.3 * rng.next()), y: a.y + sz.height * (0.06 + 0.05 * rng.next()))
+                    path.addLines(Self.bolt(a, b, seed: UInt64(k * 13 + j) &+ strike, jag: z.width * 0.08))
+                }
+                let joins = StrokeStyle(lineWidth: 1, lineCap: .round, lineJoin: .round)
+                var wide = joins, mid = joins, core = joins
+                wide.lineWidth = sz.height * 0.035
+                mid.lineWidth = sz.height * 0.014
+                core.lineWidth = max(2, sz.height * 0.006)
+                ctx.stroke(path, with: .color(electric.opacity(0.35 * o)), style: wide)
+                ctx.stroke(path, with: .color(Color(red: 0.75, green: 0.95, blue: 1).opacity(0.85 * o)), style: mid)
+                ctx.stroke(path, with: .color(.white.opacity(o)), style: core)
+                guard grow >= 1 else { continue }
+                // Where it strikes: a glow on the ground and sparks flying out.
+                let w = z.width * 1.3, h = max(z.width * 0.4, sz.height * 0.05)
+                let spot = CGRect(x: to.x - w / 2, y: to.y - h / 2, width: w, height: h)
+                ctx.fill(Path(ellipseIn: spot), with: .radialGradient(Gradient(colors: [.white.opacity(0.9 * o), electric.opacity(0.6 * o), .clear]),
+                                                                       center: to, startRadius: 0, endRadius: w / 2))
+                let spread = CGFloat(min(1, (t - 0.07) / 0.3))
+                for s in 0..<7 {
+                    let a = -CGFloat.pi * (0.1 + 0.8 * CGFloat(s) / 6)
+                    let r0 = z.width * (0.15 + 0.4 * spread), r1 = r0 + z.width * 0.18
+                    var spark = Path()
+                    spark.move(to: CGPoint(x: to.x + cos(a) * r0, y: to.y + sin(a) * r0 * 0.8))
+                    spark.addLine(to: CGPoint(x: to.x + cos(a) * r1, y: to.y + sin(a) * r1 * 0.8))
+                    ctx.stroke(spark, with: .color(Theme.sun.opacity(o * Double(1 - spread * 0.7))),
+                               style: StrokeStyle(lineWidth: max(2, sz.height * 0.006), lineCap: .round))
+                }
+            }
+        }
+        .allowsHitTesting(false)
     }
 }
 
@@ -1087,109 +1378,4 @@ struct BoardDots: View {
     }
 }
 
-// MARK: - How to play (before each game)
-
-struct ModeIntroCard: View {
-    @ObservedObject var engine: GameEngine
-    let scale: CGFloat
-    let size: CGSize
-    @Environment(\.portraitLayout) private var portrait
-
-    private var kind: ModeKind { engine.mode.kind }
-
-    var body: some View {
-        ZStack {
-            LinearGradient(colors: kind.colors.map { $0.opacity(0.92) }, startPoint: .topLeading, endPoint: .bottomTrailing)
-            SunburstView().opacity(0.6)
-            let layout = portrait ? AnyLayout(VStackLayout(spacing: 22 * scale)) : AnyLayout(HStackLayout(alignment: .center, spacing: 36 * scale))
-            layout {
-                howTo
-                readyPanel
-            }
-            .padding(30 * scale)
-        }
-    }
-
-    private var howTo: some View {
-        VStack(alignment: .leading, spacing: 14 * scale) {
-            HStack(spacing: 14 * scale) {
-                Image(kind.art)
-                    .resizable()
-                    .interpolation(.high)
-                    .scaledToFit()
-                    .padding(12 * scale)
-                    .frame(width: 100 * scale, height: 100 * scale)
-                    .background(Circle().fill(LinearGradient(colors: kind.colors, startPoint: .top, endPoint: .bottom))
-                        .overlay(Circle().stroke(Color.white, lineWidth: 6 * scale)))
-                    .rotationEffect(.degrees(sin(engine.elapsed * 4) * 6))
-                VStack(alignment: .leading, spacing: 2 * scale) {
-                    if engine.isParty {
-                        Text("PARTY · GAME \(engine.partyIndex + 1) OF \(engine.partyQueue.count)")
-                            .font(Theme.font(18 * scale, .black)).foregroundStyle(Theme.coral)
-                    }
-                    Text(kind.title).font(Theme.font(48 * scale, .black)).foregroundStyle(Theme.navy)
-                        .lineLimit(1).minimumScaleFactor(0.6)
-                    if engine.stage.kind == kind {
-                        Text("Stage \(engine.stage.number): \(engine.stage.title)").font(Theme.font(22 * scale, .heavy)).foregroundStyle(Theme.navy.opacity(0.7))
-                        Text(engine.stage.twist).font(Theme.font(20 * scale, .black)).foregroundStyle(Theme.coral)
-                    }
-                }
-            }
-            Text("HOW TO PLAY").font(Theme.font(18 * scale, .black)).foregroundStyle(Theme.navy.opacity(0.5))
-            step(1, kind.howTo, icon: "figure.wave")
-            step(2, kind.scoring, icon: "star.fill")
-            step(3, "Crown player: cross arms 2 s to pause · T-pose skips", icon: "crown.fill")
-        }
-        .padding(28 * scale)
-        .frame(maxWidth: 640 * scale, alignment: .leading)
-        .partyCard(radius: 34 * scale, scale: scale)
-        .overlay(alignment: .topTrailing) {
-            Snappy(size: 110 * scale, mood: .happy, time: engine.clock)
-                .offset(x: 30 * scale, y: -60 * scale)
-        }
-    }
-
-    private func step(_ n: Int, _ text: String, icon: String) -> some View {
-        HStack(alignment: .top, spacing: 12 * scale) {
-            Text("\(n)")
-                .font(Theme.font(22 * scale, .black)).foregroundStyle(.white)
-                .frame(width: 38 * scale, height: 38 * scale)
-                .background(Circle().fill(kind.colors.first ?? Theme.coral))
-            Text(text)
-                .font(Theme.font(24 * scale, .heavy)).foregroundStyle(Theme.navy)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private var readyPanel: some View {
-        let left = max(0, Int(ceil(engine.phaseDuration - engine.elapsed)))
-        return VStack(spacing: 16 * scale) {
-            PillBanner(text: "Ready?", size: 46 * scale, fill: Theme.sky)
-            Text("Raise both hands!").font(Theme.font(24 * scale, .heavy)).foregroundStyle(.white).outlined(Theme.navy.opacity(0.5))
-            let cols = Array(repeating: GridItem(.fixed(150 * scale), spacing: 14 * scale), count: 2)
-            LazyVGrid(columns: cols, spacing: 14 * scale) {
-                ForEach(engine.activePlayers) { p in
-                    let ready = engine.introReady.contains(p.id)
-                    VStack(spacing: 6 * scale) {
-                        AvatarView(player: p, size: 76 * scale)
-                            .overlay(alignment: .bottomTrailing) {
-                                if ready {
-                                    Image(systemName: "checkmark.circle.fill").font(.system(size: 30 * scale))
-                                        .foregroundStyle(.white, Theme.mint).transition(.scale)
-                                }
-                            }
-                        Text(ready ? "READY!" : p.name)
-                            .font(Theme.font(20 * scale, .black)).lineLimit(1).minimumScaleFactor(0.6)
-                            .foregroundStyle(ready ? Theme.mint : Theme.navy)
-                    }
-                    .padding(10 * scale)
-                    .frame(width: 150 * scale)
-                    .partyCard(p.color, radius: 22 * scale, scale: scale * 0.7)
-                    .scaleEffect(ready ? 1 : 0.94)
-                    .animation(Theme.bounce, value: ready)
-                }
-            }
-            Text("Starting in \(left)…").font(Theme.font(20 * scale, .heavy)).foregroundStyle(.white).outlined(Theme.navy.opacity(0.5))
-        }
-    }
-}
+// The how-to-play screen before each game (ModeIntroCard) is in HowToPlay.swift.

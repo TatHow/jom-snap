@@ -953,6 +953,7 @@ final class PaintSplatMode: GameMode {
         case .telegraph:
             // The first drops waiting at the top.
             for d in drops where d.spawn < 0.8 {
+                if d.team < 0 { out.append(.avoid(center: CGPoint(x: d.x, y: radius * 1.2), size: radius * 2.8)) }
                 out.append(.blob(center: CGPoint(x: d.x, y: radius * 1.2), radius: radius, team: d.team, popped: false, ghost: true))
             }
         case .live, .frozen:
@@ -961,6 +962,8 @@ final class PaintSplatMode: GameMode {
                 if let p = d.popAt {
                     out.append(.blob(center: p, radius: radius, team: d.team, popped: true, ghost: false))
                 } else if let c = pos(d, t) {
+                    // Black ink carries a "don't touch" mark.
+                    if d.team < 0 { out.append(.avoid(center: c, size: radius * 2.8)) }
                     out.append(.blob(center: c, radius: radius, team: d.team, popped: false, ghost: false))
                 }
             }
@@ -1027,7 +1030,6 @@ final class HotPotatoMode: GameMode {
     let kind = ModeKind.hotPotato
     private(set) var telegraphDuration = 2.5
     private(set) var liveDuration = 5.0
-    var hidesCountdown: Bool { true }
 
     /// One hot potato. It hops from head to head; on sticky stages it clings to a head for a moment first.
     private struct Potato {
@@ -1548,7 +1550,6 @@ final class RhythmDodgeMode: GameMode {
     let kind = ModeKind.rhythmDodge
     private(set) var telegraphDuration = 2.4
     private(set) var liveDuration = 5.0
-    var hidesCountdown: Bool { true }
 
     /// What slams down, one per world: Kenney models (CC0) rendered to PNG.
     static let crates = ["ItemCrate", "ItemCrateStrong", "GiftCubeB", "IceBlock", "SpaceCrate"]
@@ -1813,7 +1814,7 @@ final class BossBattleMode: GameMode {
                     spots[k].hitAt = c
                     hp = max(0, hp - 1)
                     hurtUntil = elapsed + 0.4
-                    SoundFX.shared.good()
+                    SoundFX.shared.zap()
                     break
                 }
             }
@@ -1821,8 +1822,10 @@ final class BossBattleMode: GameMode {
     }
 
     func items(phase: RoundPhase, progress: Double) -> [DrawItem] {
+        // The boss charges up its lightning through the live part (all charged at the snap).
+        let charge = phase == .live ? progress : (phase == .frozen ? 1 : 0)
         var out: [DrawItem] = [.boss(center: bossAt, size: bossSize, hp: maxHP > 0 ? hp / maxHP : 0, level: bossNumber,
-                                     hurt: phase == .live && liveT < hurtUntil, sprite: look.sprite)]
+                                     hurt: phase == .live && liveT < hurtUntil, charge: charge, sprite: look.sprite)]
         let t = phase == .live ? progress * liveDuration : (phase == .frozen ? liveDuration : 0)
         for s in spots {
             out.append(.weakPoint(center: s.hitAt ?? spotAt(s, t), radius: weakR, hit: s.hitBy != nil, solid: phase != .telegraph))
@@ -1861,13 +1864,13 @@ final class BossBattleMode: GameMode {
             r.streakEligible = true
             r.hitPoints = Judge.points(bonk, pose)
             r.delta = punch + Judge.dodgePoints(bonk, outOf: 4)
-            let blast = Judge.Toucher(name: "The \(look.name.lowercased())'s slam", verb: "hit", art: look.sprite)
-            r.lines = (punch > 0 ? [punchLine] : []) + Judge.dodgeLines(Dictionary(uniqueKeysWithValues: bonk.map { ($0, blast) }), outOf: 4, clean: "Dodged the slam", base: "Slam dodge")
+            let blast = Judge.Toucher(name: "The \(look.name.lowercased())'s lightning", verb: "zapped", art: look.sprite)
+            r.lines = (punch > 0 ? [punchLine] : []) + Judge.dodgeLines(Dictionary(uniqueKeysWithValues: bonk.map { ($0, blast) }), outOf: 4, clean: "Dodged the lightning", base: "Lightning dodge")
             r.clean = bonk.isEmpty && !hits.isEmpty
             if beaten {
                 r.note = "Boss down!"
             } else if !bonk.isEmpty {
-                r.note = "Slammed!"
+                r.note = "Zapped!"
             } else {
                 r.note = hits.isEmpty ? "Dodged!" : "Pow! x\(hits.count)"
             }
@@ -1887,7 +1890,7 @@ final class BossBattleMode: GameMode {
         switch phase {
         case .telegraph: return bossNumber == 0 ? "The \(look.name) is charging up!" : "\(look.name) boss \(bossNumber + 1)!"
         case .live: return "PUNCH THE WEAK SPOTS!"
-        case .frozen: return "SLAM!"
+        case .frozen: return "ZAP!"
         }
     }
 }

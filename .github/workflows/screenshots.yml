@@ -131,6 +131,9 @@ jobs:
           gshot 23-stages-statue stages statueTag 0 9
           gshot 24-stages-rocket stages rocketPump 0 9
           gshot 25-intro-boss intro bossBattle 8 9
+          gshot 26-intro-dodge intro boxDodge 0 9
+          gshot 27-intro-statue intro statueTag 3 9
+          gshot 28-intro-save intro superSave 4 9
           gshot 30-dodge game boxDodge 6 16
           gshot 31-wall game holeInWall 4 16
           gshot 32-statue game statueTag 2 16
@@ -146,6 +149,37 @@ jobs:
           gshot 42-save game superSave 2 16
           gshot 43-pals game popUpPals 4 16
           gshot 44-rocket game rocketPump 0 16
+          # 1.13: "Joooom... SNAP!" and the points screen. hshot <name> <game> <0-based stage> <seconds> <extra launch arguments>
+          # (-JomSnapDemoFreeze holds the live part, -JomSnapDemoHold snap holds the snap moment at -JomSnapDemoSnapAt
+          # seconds, -JomSnapDemoHold scoreboard holds the points screen).
+          hshot() {
+            local name=$1 game=$2 stage=$3 wait=$4
+            shift 4
+            xcrun simctl terminate "$SIM" "$BID" 2>/dev/null || true
+            xcrun simctl launch "$SIM" "$BID" -JomSnapDemo game -JomSnapDemoPortrait NO -JomSnapDemoAspect 0 \
+              -JomSnapDemoMode "$game" -JomSnapDemoStage "$stage" -JomSnapDemoRound 0 "$@"
+            sleep "$wait"
+            xcrun simctl io "$SIM" screenshot "shots/$name.png" && sips -r 270 "shots/$name.png" >/dev/null
+          }
+          hshot 50-wall-jooom holeInWall 2 16 -JomSnapDemoFreeze 0.85
+          hshot 51-wall-shutter holeInWall 2 26 -JomSnapDemoHold snap -JomSnapDemoSnapAt 0.03
+          hshot 52-wall-snap holeInWall 2 26 -JomSnapDemoHold snap -JomSnapDemoSnapAt 0.5
+          hshot 53-laser-jooom laserGrid 4 16 -JomSnapDemoFreeze 0.7
+          hshot 54-laser-snap laserGrid 4 26 -JomSnapDemoHold snap -JomSnapDemoSnapAt 0.5
+          hshot 55-boss-ohhh bossBattle 8 16 -JomSnapDemoFreeze 0.8
+          hshot 56-boss-lightning bossBattle 8 26 -JomSnapDemoHold snap -JomSnapDemoSnapAt 0.4
+          hshot 57-points-dodge boxDodge 4 32 -JomSnapDemoHold scoreboard
+          hshot 58-points-boss bossBattle 8 32 -JomSnapDemoHold scoreboard
+          hshot 59-points-statue statueTag 3 40 -JomSnapDemoHold scoreboard
+          # Statue Tag played on (two watchers): pictures a few seconds apart, dancing, a watcher turning, a freeze.
+          xcrun simctl terminate "$SIM" "$BID" 2>/dev/null || true
+          xcrun simctl launch "$SIM" "$BID" -JomSnapDemo game -JomSnapDemoPortrait NO -JomSnapDemoAspect 0 \
+            -JomSnapDemoMode statueTag -JomSnapDemoStage 3 -JomSnapDemoRound 0
+          sleep 9
+          for k in a b c d e f; do
+            xcrun simctl io "$SIM" screenshot "shots/60-statue-$k.png" && sips -r 270 "shots/60-statue-$k.png" >/dev/null
+            sleep 1.5
+          done
           if [ "$QUICK" = "true" ]; then ls -la shots; exit 0; fi
           # Crash on purpose, then reopen Settings: the game's own log should hold the crash and its date.
           xcrun simctl terminate "$SIM" "$BID" 2>/dev/null || true

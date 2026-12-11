@@ -33,16 +33,16 @@ enum ModeKind: String, CaseIterable, Identifiable {
         switch self {
         case .boxDodge: return "Dodge the box buddies, grab the stars!"
         case .holeInWall: return "A wall is coming! Make your body fit the hole."
-        case .statueTag: return "Dance while the watcher looks away. FREEZE when it turns!"
+        case .statueTag: return "Dance while the watchers look away. FREEZE when one turns round!"
         case .funnyFaces: return "Copy the silly face before the snap!"
-        case .laserGrid: return "Duck and weave between the lasers. The snap can come any time!"
+        case .laserGrid: return "Stay off the dotted lines. The lasers fire on SNAP!"
         case .mirrorMe: return "One player strikes a pose. Everyone else copies it!"
         case .paintSplat: return "Pop the blobs in your team's color. Stay away from the others!"
         case .hotPotato: return "The hot potato hops onto heads. Don't be under it when it blows!"
         case .rubberBand: return "Jump over the low band, duck under the high one!"
         case .teamShape: return "Work together to cover the shape with your bodies!"
         case .rhythmDodge: return "Crates slam down on the beat. Dodge every one!"
-        case .bossBattle: return "Punch the boss's weak spots, dodge its slams!"
+        case .bossBattle: return "Punch the boss's weak spots, then get out from under the storm clouds!"
         case .superSave: return "Block every ball with your hands. Don't touch the bombs!"
         case .popUpPals: return "Bop the pals when they pop up. Leave the spiky ones!"
         case .rocketPump: return "Pump your arms to fuel your rocket. Stop in the green zone!"
@@ -56,7 +56,7 @@ enum ModeKind: String, CaseIterable, Identifiable {
         switch self {
         case .boxDodge: return "Clean dodge +6 · Star +2 each · Bonks cost dodge points (head: all 6)"
         case .holeInWall: return "Up to 10 for fitting the hole · A perfect fit is 10"
-        case .statueTag: return "Perfect freeze +7 · Danced while it looked away +3"
+        case .statueTag: return "Dance moves +1, +2, +3 · Moving while watched −1 for each watcher looking"
         case .funnyFaces: return "The right face 10 · Close +1 to +5"
         case .laserGrid: return "Untouched 10 · Zapped arm or leg −3, body −5, head: no points"
         case .mirrorMe: return "Up to 10 for a close copy · The leader gets the copiers' average"
@@ -65,7 +65,7 @@ enum ModeKind: String, CaseIterable, Identifiable {
         case .rubberBand: return "Cleared +8, big clearance +2 · Nearly +3"
         case .teamShape: return "Team cover up to +6 · Your own coins up to +4"
         case .rhythmDodge: return "+1 per clean beat · No misses +2"
-        case .bossBattle: return "Weak spot +2 (up to 3) · Dodged the slam +4"
+        case .bossBattle: return "Weak spot +2 (up to 3) · Dodged the lightning +4"
         case .superSave: return "Save +2 (5 shots) · Touched a bomb −2"
         case .popUpPals: return "Bop a pal +1 · Gold coin +3 · Spiky −2 · Up to 10"
         case .rocketPump: return "In the green zone 10 · Close +3 to +6 · Too much: it wobbles"
@@ -144,6 +144,10 @@ enum ModeKind: String, CaseIterable, Identifiable {
         default: return 1
         }
     }
+
+    /// Boss Battle's snap is a thunder strike: "Ohhhhh SNAP!" with lightning, instead of "Joooom SNAP!" and the
+    /// camera shutter (Kelvin, 2026-12-11).
+    var thunderSnap: Bool { self == .bossBattle }
 
     func make() -> GameMode {
         switch self {
@@ -340,15 +344,22 @@ protocol GameMode: AnyObject {
     func items(phase: RoundPhase, progress: Double) -> [DrawItem]
     func judge(poses: [Int: Pose], outlines: [Int: [CGPoint]], players: [Player], settings: GameSettings) -> [Int: RoundResult]
     func banner(phase: RoundPhase) -> String
-    /// True when the snapshot time is a surprise (no countdown on screen).
-    var hidesCountdown: Bool { get }
     /// Keep the middle of the screen clear while playing (see GameScreenView.quietLive).
     var quietLiveHUD: Bool { get }
+    /// Seconds into the live part when "Joooom" starts stretching towards SNAP! (0: from the start). Statue Tag
+    /// starts it at its last freeze.
+    var jomFrom: Double { get }
+    /// Statue Tag: true while a watcher is looking (freeze!), false while players dance; nil in other games.
+    var freezing: Bool? { get }
+    /// Points each player has won so far this round, for games that score as they go (shown over their heads).
+    var tally: [Int: Int] { get }
 }
 
 extension GameMode {
-    var hidesCountdown: Bool { false }
     var quietLiveHUD: Bool { false }
+    var jomFrom: Double { 0 }
+    var freezing: Bool? { nil }
+    var tally: [Int: Int] { [:] }
     var needsOutlines: Bool { false }
     var needsFaces: Bool { false }
     func setFaces(_ faces: [Int: VisionJobs.FaceReading]) {}
@@ -715,51 +726,79 @@ enum StatueWatcher: Int, CaseIterable {
 
 final class StatueTagMode: GameMode {
     let kind = ModeKind.statueTag
-    private(set) var telegraphDuration = 3.5
-    private(set) var liveDuration = 2.5
+    private(set) var telegraphDuration = 1.6
+    private(set) var liveDuration = 10.0
 
-    private var grace = 0.6
-    private var greenStart: [Int: Pose] = [:]
-    private var danced: [Int: CGFloat] = [:]
-    private var baseline: [Int: Pose] = [:]
-    private var moved: [Int: [CGPoint]] = [:]
-    private var maxMotion: [Int: CGFloat] = [:]
+    // Statue Tag as Kelvin asked for it (2026-12-11): points live while dancing (+1, +2 or +3 by how hard the
+    // move is), minus points live for every move while a watcher looks (each looking watcher takes one), the
+    // watchers turn slowly instead of a timer, more watchers and less predictable turns stage by stage, and short
+    // freezes, so it's more dancing than freezing. Every round is still 0 to 10.
+
+    /// One turn of one watcher: it turns round over `turn` seconds (stopping partway for `pause` seconds on the
+    /// sneaky ones), looks for `hold` seconds, then turns back over `back` seconds. A fake turn (`depth` < 1)
+    /// stops partway and turns back without looking.
+    private struct Turn {
+        var start: Double
+        var turn: Double
+        var pause: Double = 0
+        var hold: Double
+        var back: Double = 0.5
+        var depth: Double = 1
+    }
+
+    private var watchers: [StatueWatcher] = [.kid]
+    /// Each watcher's turns this round. The last turn, all of them together, lasts until the snap.
+    private var turns: [[Turn]] = []
+    private var finalStart: Double = 7
+    private var grace = 0.35
     private var freezeLimit: CGFloat = 0.06
-    private var danceNeeded: CGFloat = 0.12
-    private var tabletop = false
     private var upper = false
     private var aspect: CGFloat = 16.0 / 9.0
-    private var watcher = StatueWatcher.kid
-    /// Fake turns during green (from stage 5): when each one starts, in seconds into the green.
-    private var peeks: [Double] = []
-    /// From stage 7 the statues must also hold a pose: the pose, and its card.
+    /// From stage 7 the statues hold a pose at the last freeze: the pose, and its card.
     private var statuePose: PoseTemplate?
     private var card: [Joint: CGPoint] = [:]
     private var lastPoseName: String?
 
+    /// Round points so far (0...10), what dancing added and freezing took off, by player slot.
+    private var points: [Int: Int] = [:]
+    private var danceWon: [Int: Int] = [:]
+    private var moves: [Int: Int] = [:]
+    private var caughtLost: [Int: Int] = [:]
+    private var caughtTimes: [Int: Int] = [:]
+    private var finalMovers: [Int: [CGPoint]] = [:]
+    /// Recent poses (for how far each player moved), the pose a frozen player must hold, and the hips' usual height.
+    private var history: [Int: [(t: Double, pose: Pose)]] = [:]
+    private var lastAward: [Int: Double] = [:]
+    private var still: [Int: Pose] = [:]
+    private var lastCaught: [Int: Double] = [:]
+    private var level: [Int: (y: CGFloat, t: Double)] = [:]
+    private var heads: [Int: CGPoint] = [:]
+    private var pops: [(id: Int, text: String, good: Bool, at: Double)] = []
+    private var seen: Set<Int> = []
+    /// True from the moment a watcher looks until they have all turned away again (the music stops meanwhile).
+    private var frozenNow = false
+    private var lookStart: Double = 0
+    private var wasTurning = false
+
+    var jomFrom: Double { finalStart }
+    var freezing: Bool? { frozenNow }
+    var tally: [Int: Int] { points }
+
     func startRound(_ ctx: RoundContext) {
-        let i = Double(ctx.level), r = Double(ctx.round)
-        watcher = StatueWatcher(rawValue: ctx.level / 2) ?? .kid
-        // Green gets less predictable stage by stage; red (the freeze) gets longer, round by round too.
-        let lo = max(1.6, 3.0 - 0.15 * i), hi = 5.0 + 0.1 * i
-        telegraphDuration = Double.random(in: lo...hi) + ctx.settings.tvDelay
-        liveDuration = min(5.0, 2.2 + 0.15 * i + 0.25 * r)
-        grace = max(0.3, 0.6 - 0.03 * i) + ctx.settings.tvDelay
-        freezeLimit = 0.065 - 0.0025 * CGFloat(i)
-        danceNeeded = 0.12 + 0.01 * CGFloat(i)
-        tabletop = ctx.settings.tabletop
+        let i = ctx.level
         upper = ctx.upperBody
         aspect = ctx.aspect
-        peeks = []
-        if ctx.level >= 4 {
-            let count = ctx.level >= 8 ? 2 : 1
-            let span = max(0.9, telegraphDuration - 1.6)
-            for k in 0..<count {
-                peeks.append(0.6 + span * (Double(k) + Double.random(in: 0.15...0.85)) / Double(count))
-            }
-        }
-        if ctx.level >= 6 {
-            let pose = PoseTemplate.pick(upperBody: upper, level: ctx.level >= 7 ? 6 : 2, avoid: lastPoseName)
+        // One watcher on stages 1 to 3, two on 4 to 7, three from stage 8; the world's own watcher comes first.
+        let n = i <= 2 ? 1 : (i <= 6 ? 2 : 3)
+        let first = StatueWatcher(rawValue: i / 2) ?? .kid
+        watchers = (0..<n).map { StatueWatcher(rawValue: (first.rawValue + $0 * 2) % StatueWatcher.allCases.count) ?? .kid }
+        plan(level: i, watchers: n)
+        telegraphDuration = 1.6 + ctx.settings.tvDelay
+        // Players see the TV a moment late, so a frozen player has a moment more there.
+        grace = max(0.25, 0.4 - 0.015 * Double(i)) + ctx.seenDelay
+        freezeLimit = 0.065 - 0.002 * CGFloat(i) - (i >= 8 ? 0.008 : 0)
+        if i >= 6 {
+            let pose = PoseTemplate.pick(upperBody: upper, level: i >= 7 ? 6 : 2, avoid: lastPoseName)
             statuePose = pose
             lastPoseName = pose.name
             card = PoseMatch.fit(pose.points)
@@ -767,111 +806,268 @@ final class StatueTagMode: GameMode {
             statuePose = nil
             card = [:]
         }
-        greenStart = [:]
-        danced = [:]
-        baseline = [:]
-        moved = [:]
-        maxMotion = [:]
+        points = [:]
+        danceWon = [:]
+        moves = [:]
+        caughtLost = [:]
+        caughtTimes = [:]
+        finalMovers = [:]
+        history = [:]
+        lastAward = [:]
+        still = [:]
+        lastCaught = [:]
+        level = [:]
+        heads = [:]
+        pops = []
+        seen = []
+        frozenNow = false
+        wasTurning = false
     }
 
-    private func motion(_ a: Pose, _ b: Pose) -> (CGFloat, [CGPoint]) {
-        var sum: CGFloat = 0, n: CGFloat = 0
-        var movers: [CGPoint] = []
-        for (j, pt) in a.points {
-            guard let q = b[j] else { continue }
-            let d = hypot(pt.x - q.x, pt.y - q.y) / max(a.height, 0.05)
-            sum += d
-            n += 1
-            if d > freezeLimit * 1.6 { movers.append(pt) }
-        }
-        return (n >= 4 ? sum / n : 0, movers)
-    }
-
-    func tick(phase: RoundPhase, elapsed: Double, players: [Player]) {
-        for p in players {
-            guard let pose = p.pose else { continue }
-            switch phase {
-            case .telegraph:
-                // Green: reward dancing (how far joints travel from where they started).
-                if let start = greenStart[p.id] {
-                    danced[p.id] = max(danced[p.id] ?? 0, motion(pose, start).0)
-                } else {
-                    greenStart[p.id] = pose
-                }
-            case .live:
-                guard elapsed >= grace else { continue }
-                guard let base = baseline[p.id] else {
-                    baseline[p.id] = pose
-                    continue
-                }
-                let (m, movers) = motion(pose, base)
-                if m > (maxMotion[p.id] ?? 0) {
-                    maxMotion[p.id] = m
-                    moved[p.id] = movers
-                }
-            case .frozen:
-                break
+    /// The round's turns. Slow, regular turns on stage 1; then quicker turns, surprise timing, fake turns that stop
+    /// halfway, and sneaky pauses mid-turn, stage by stage. The freezes stay short (about a second).
+    private func plan(level i: Int, watchers n: Int) {
+        let speed = max(0.65, 1.5 - 0.09 * Double(i))
+        let looks = i <= 2 ? 1 : 2
+        let fakes = i >= 7 ? 2 : (i >= 4 ? 1 : 0)
+        var events = Array(repeating: false, count: looks) + Array(repeating: true, count: fakes)
+        events.shuffle()
+        var lists = Array(repeating: [Turn](), count: n)
+        var t = i == 0 ? 2.4 : Double.random(in: 1.6...2.6)
+        for fake in events {
+            let turnTime = speed * (i >= 2 ? Double.random(in: 0.75...1.3) : 1)
+            let pause = i >= 5 && Double.random(in: 0...1) < (i >= 8 ? 0.6 : 0.4) ? Double.random(in: 0.3...0.8) : 0
+            let hold = fake ? Double.random(in: 0.15...0.4) : Double.random(in: 0.9...1.3)
+            let depth = fake ? Double.random(in: 0.35...0.6) : 1
+            // Who turns: one watcher, or from stage 6 sometimes two or all of them at once.
+            var who = [Int.random(in: 0..<n)]
+            if !fake && n >= 2 && i >= 5 && Double.random(in: 0...1) < (i >= 8 ? 0.5 : 0.3) {
+                who = Array(Array(0..<n).shuffled().prefix(i >= 8 && Bool.random() ? n : 2))
             }
+            for w in who { lists[w].append(Turn(start: t, turn: turnTime, pause: pause, hold: hold, depth: depth)) }
+            // Dance until the next turn. A fake can be followed quickly by a real one.
+            let gap = fake ? Double.random(in: 0.4...1.2)
+                           : (i == 0 ? 2.4 : Double.random(in: max(1.2, 2.2 - 0.1 * Double(i))...3.0))
+            t += turnTime + pause + hold + 0.5 + gap
         }
+        finalStart = t
+        for w in 0..<n { lists[w].append(Turn(start: t, turn: speed, hold: .infinity, back: 0)) }
+        turns = lists
+        // The last freeze: the turn, then about a second and a half of standing still before the snap.
+        liveDuration = t + speed + 1.5
     }
 
-    /// How far the watcher has turned towards the players: 0 = its back (green), 1 = facing them (red).
-    private func facing(_ t: Double) -> Double {
-        let d = telegraphDuration
-        // The real turn: the last quarter second of green.
-        if t > d - 0.25 { return min(1, (t - (d - 0.25)) / 0.25) }
-        // A fake turn: halfway round and back again.
-        for p in peeks where t >= p && t < p + 0.8 {
-            return 0.45 * sin((t - p) / 0.8 * .pi)
+    private static func ease(_ x: Double) -> Double {
+        let c = min(1, max(0, x))
+        return c * c * (3 - 2 * c)
+    }
+
+    /// How far watcher `w` has turned at time `t`: 0 = its back, 1 = looking at the players. Negative while it
+    /// turns back again (the WatcherView shows "Dance!" then, not "Uh-oh!").
+    private func facing(_ w: Int, _ t: Double) -> Double {
+        guard w < turns.count else { return 0 }
+        for tr in turns[w] {
+            let e = t - tr.start
+            guard e >= 0 else { continue }
+            let mid = tr.pause > 0 ? min(tr.depth, 0.45) : tr.depth
+            let toMid = tr.turn * mid / tr.depth
+            if e < toMid { return mid * Self.ease(e / toMid) }
+            if e < toMid + tr.pause { return mid }
+            if e < tr.turn + tr.pause { return mid + (tr.depth - mid) * Self.ease((e - toMid - tr.pause) / max(0.01, tr.turn - toMid)) }
+            if e < tr.turn + tr.pause + tr.hold { return tr.depth }
+            let b = e - (tr.turn + tr.pause + tr.hold)
+            if b < tr.back { return -tr.depth * (1 - Self.ease(b / tr.back)) }
         }
         return 0
     }
 
-    func items(phase: RoundPhase, progress: Double) -> [DrawItem] {
-        let showCard = statuePose != nil
+    /// The round's clock: the telegraph (dancing already) runs up to 0, the live part from 0.
+    private func clock(_ phase: RoundPhase, elapsed: Double) -> Double {
         switch phase {
-        case .telegraph:
-            let t = progress * telegraphDuration
-            let label = statuePose.map { "Get ready: \($0.name)!" } ?? ""
-            return [.watcher(look: watcher.rawValue, facing: facing(t), card: showCard && t > telegraphDuration - 1.6 ? card : [:], label: label)]
-        case .live, .frozen:
-            return [.watcher(look: watcher.rawValue, facing: 1, card: card, label: statuePose.map { "Freeze as a \($0.name)!" } ?? "")]
+        case .telegraph: return elapsed - telegraphDuration
+        case .live: return elapsed
+        case .frozen: return liveDuration
         }
+    }
+
+    /// How far the joints moved between two poses, on average, in body heights.
+    private static func travel(_ a: Pose, _ b: Pose) -> (CGFloat, [CGPoint]) {
+        var sum: CGFloat = 0, n: CGFloat = 0
+        var far: [CGPoint] = []
+        let h = max(b.height, 0.05)
+        for (j, pt) in b.points {
+            guard let q = a[j] else { continue }
+            let d = hypot(pt.x - q.x, pt.y - q.y) / h
+            sum += d
+            n += 1
+            if d > 0.1 { far.append(pt) }
+        }
+        return (n >= 4 ? sum / n : 0, far)
+    }
+
+    func tick(phase: RoundPhase, elapsed: Double, players: [Player]) {
+        guard phase != .frozen else { return }
+        let t = clock(phase, elapsed: elapsed)
+        let faces = (0..<watchers.count).map { abs(facing($0, t)) }
+        let nearest = faces.max() ?? 0
+        let looking = faces.filter { $0 >= 0.97 }.count
+        // "Uh-oh" as a watcher starts to turn round; a slide whistle down on the freeze (the music stops) and up
+        // again once every watcher has turned away (the music carries on).
+        let turning = faces.contains { $0 >= 0.03 }
+        if turning && !wasTurning { SoundFX.shared.turning() }
+        wasTurning = turning
+        if looking > 0 && !frozenNow {
+            frozenNow = true
+            lookStart = t
+            still = [:]
+            SoundFX.shared.freeze()
+        } else if frozenNow && looking == 0 && nearest < 0.5 {
+            frozenNow = false
+            SoundFX.shared.dance()
+        }
+        for p in players {
+            guard let pose = p.pose else { continue }
+            seen.insert(p.id)
+            if let h = pose.head { heads[p.id] = h }
+            var recent = history[p.id] ?? []
+            recent.append((t: t, pose: pose))
+            recent.removeAll { t - $0.t > 0.6 }
+            history[p.id] = recent
+            if looking > 0 {
+                if t - lookStart >= grace { checkStill(p.id, pose, t: t, watching: looking) }
+            } else if !frozenNow && nearest < 0.5 {
+                checkDance(p.id, pose, t: t, recent: recent)
+            }
+            // The hips' usual height (the shoulders' when only the upper body is seen), to spot jumps and squats.
+            if let y = (upper ? pose.shoulderMid : pose.hipMid)?.y {
+                if let old = level[p.id] {
+                    let k = CGFloat(min(1, max(0, t - old.t) / 1.2))
+                    level[p.id] = (y: old.y + (y - old.y) * k, t: t)
+                } else {
+                    level[p.id] = (y: y, t: t)
+                }
+            }
+        }
+    }
+
+    /// Dancing: one move counts about once a second, +1 for any move, +2 with a hand up high or a big move, +3 for
+    /// a jump or a squat, or both hands up in a big move.
+    private func checkDance(_ id: Int, _ pose: Pose, t: Double, recent: [(t: Double, pose: Pose)]) {
+        guard t - (lastAward[id] ?? -10) >= 1.0,
+              let old = recent.first(where: { t - $0.t <= 0.35 }), t - old.t >= 0.2 else { return }
+        let m = Self.travel(old.pose, pose).0
+        guard m >= 0.05 else { return }
+        let ups = pose.head.map { hd in [pose[.leftWrist], pose[.rightWrist]].compactMap { $0 }.filter { $0.y < hd.y }.count } ?? 0
+        var hop: CGFloat = 0
+        if !upper, let y = pose.hipMid?.y, let base = level[id]?.y { hop = (y - base) / max(0.05, pose.height) }
+        let award: Int
+        let word: String
+        if hop < -0.07 {
+            award = 3
+            word = "Jump!"
+        } else if hop > 0.12 {
+            award = 3
+            word = "Squat!"
+        } else if ups >= 2 && m >= 0.09 {
+            award = 3
+            word = "Super!"
+        } else if ups >= 1 || m >= 0.12 {
+            award = 2
+            word = ups >= 1 ? "Arms up!" : "Big move!"
+        } else {
+            award = 1
+            word = "Groove!"
+        }
+        lastAward[id] = t
+        moves[id, default: 0] += 1
+        let have = points[id] ?? 0
+        let added = min(award, 10 - have)
+        points[id] = have + added
+        danceWon[id, default: 0] += added
+        pops.append((id: id, text: added > 0 ? "+\(added) \(word)" : "10 max!", good: true, at: t))
+        SoundFX.shared.plus(award)
+    }
+
+    /// Frozen: every move while a watcher looks takes a point for each watcher looking (about once a second at
+    /// most), then the player must hold still from where they are now.
+    private func checkStill(_ id: Int, _ pose: Pose, t: Double, watching: Int) {
+        guard let ref = still[id] else {
+            still[id] = pose
+            return
+        }
+        guard t - (lastCaught[id] ?? -10) >= 0.8 else { return }
+        let (m, movers) = Self.travel(ref, pose)
+        guard m > freezeLimit else { return }
+        lastCaught[id] = t
+        still[id] = pose
+        caughtTimes[id, default: 0] += 1
+        let have = points[id] ?? 0
+        let lost = min(have, watching)
+        points[id] = have - lost
+        caughtLost[id, default: 0] += lost
+        if t >= finalStart { finalMovers[id] = movers.isEmpty ? Array(pose.points.values) : movers }
+        pops.append((id: id, text: "−\(watching)", good: false, at: t))
+        SoundFX.shared.minus()
+    }
+
+    func items(phase: RoundPhase, progress: Double) -> [DrawItem] {
+        let t = clock(phase, elapsed: phase == .telegraph ? progress * telegraphDuration : progress * liveDuration)
+        var out: [DrawItem] = []
+        let label = statuePose.map { "Freeze as a \($0.name)!" } ?? ""
+        for w in watchers.indices {
+            let f = phase == .frozen ? 1 : facing(w, t)
+            // The statue pose's card shows from just before the last turn.
+            let showCard = w == 0 && statuePose != nil && t >= finalStart - 1.5
+            out.append(.watcher(look: watchers[w].rawValue, facing: f, slot: w, count: watchers.count,
+                                card: showCard ? card : [:], label: label))
+        }
+        // Points popping up over each player's head as they happen.
+        if phase != .frozen {
+            for pop in pops where t >= pop.at && t - pop.at < 0.8 {
+                guard let head = heads[pop.id] else { continue }
+                let age = CGFloat(t - pop.at)
+                out.append(.popText(center: CGPoint(x: head.x, y: max(0.06, head.y - 0.16 - 0.08 * age)),
+                                    text: pop.text, good: pop.good, size: 0.085))
+            }
+        }
+        return out
     }
 
     func judge(poses: [Int: Pose], outlines: [Int: [CGPoint]], players: [Player], settings: GameSettings) -> [Int: RoundResult] {
         var out: [Int: RoundResult] = [:]
+        let looker = watchers.first ?? .kid
         for p in players {
-            var r = RoundResult()
-            let didDance = (danced[p.id] ?? 0) >= danceNeeded
-            guard baseline[p.id] != nil else {
-                r.note = "Not seen"
-                out[p.id] = r
+            guard seen.contains(p.id) else {
+                out[p.id] = RoundResult.notSeen
                 continue
             }
+            var r = RoundResult()
             r.streakEligible = true
-            let wobbly = (maxMotion[p.id] ?? 0) > freezeLimit
-            // With a pose to hold (stage 7 on): 4 for the freeze and up to 3 for the pose.
-            var posePoints = 0
-            if let target = statuePose, let pose = poses[p.id],
-               let s = PoseMatch.similarity(target.points, PoseMatch.hu(pose, aspect: aspect), upper: upper) {
-                posePoints = s.score >= 0.8 ? 3 : (s.score >= 0.65 ? 2 : (s.score >= 0.5 ? 1 : 0))
+            var total = points[p.id] ?? 0
+            let danced = moves[p.id] ?? 0, times = caughtTimes[p.id] ?? 0
+            r.lines = [ScoreLine(danced == 0 ? "No dance moves" : "Danced " + Judge.count(danced, "1 move", "moves"),
+                                 danceWon[p.id] ?? 0, symbol: "music.note")]
+            if times > 0 {
+                r.lines.append(ScoreLine("Moved while a watcher looked" + (times > 1 ? " (\(times) times)" : ""),
+                                         -(caughtLost[p.id] ?? 0), art: looker.front))
             }
-            let freezePoints = wobbly ? 0 : (statuePose == nil ? 7 : 4)
-            r.delta = freezePoints + posePoints + (didDance ? 3 : 0)
-            if wobbly {
-                r.hitPoints = moved[p.id] ?? []
-                if r.hitPoints.isEmpty, let pose = poses[p.id] { r.hitPoints = Array(pose.points.values) }
-                r.note = "Wobbly!"
-            } else {
-                r.goodPoints = poses[p.id].map { Array($0.points.values) } ?? []
-                r.clean = statuePose == nil || posePoints >= 2
-                if statuePose != nil {
-                    r.note = posePoints >= 2 ? "Perfect statue pose!" : "Frozen, wrong pose!"
-                } else {
-                    r.note = didDance ? "Great dance, perfect statue!" : "Perfect statue!"
+            // From stage 7: the statue pose at the snap, +2 (inside the 10) or -2.
+            var poseOK = true
+            if let target = statuePose {
+                var score: CGFloat = 0
+                if let pose = poses[p.id], let s = PoseMatch.similarity(target.points, PoseMatch.hu(pose, aspect: aspect), upper: upper) {
+                    score = s.score
                 }
+                poseOK = score >= 0.65
+                let change = poseOK ? min(2, 10 - total) : -min(2, total)
+                total += change
+                r.lines.append(ScoreLine(poseOK ? "Froze as a \(target.name)" : "Not the \(target.name) pose", change, symbol: "figure.stand"))
             }
+            r.delta = total
+            r.clean = times == 0 && danced >= 3 && poseOK
+            r.hitPoints = finalMovers[p.id] ?? []
+            if times == 0, let pose = poses[p.id] { r.goodPoints = Array(pose.points.values) }
+            r.note = times > 0 ? "Caught moving!" : (danced >= 6 ? "Dance machine!" : "Perfect statue!")
             out[p.id] = r
         }
         return out
@@ -879,8 +1075,9 @@ final class StatueTagMode: GameMode {
 
     func banner(phase: RoundPhase) -> String {
         switch phase {
-        case .telegraph: return tabletop ? "It's looking away! Wiggle!" : "It's looking away! Dance!"
-        case .live: return statuePose.map { "FREEZE! \($0.name)!" } ?? "FREEZE!"
+        case .telegraph: return "Dance!"
+        // The watchers say "Dance!" and "FREEZE!" themselves, so nothing covers them while playing.
+        case .live: return ""
         case .frozen: return "SNAP!"
         }
     }

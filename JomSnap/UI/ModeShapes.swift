@@ -59,10 +59,11 @@ struct ModeShape: View {
                 .frame(width: rect.width * size.width, height: rect.height * size.height)
                 .position(x: rect.midX * size.width, y: rect.midY * size.height)
         case let .beatMeter(beat, total, combo):
+            // Above "Joooom... SNAP!" along the bottom.
             BeatMeter(beat: beat, total: total, combo: combo, scale: scale)
-                .position(x: size.width / 2, y: size.height - 70 * scale)
-        case let .boss(center, bossSize, hp, level, hurt, sprite):
-            BossView(hp: hp, level: level, hurt: hurt, sprite: sprite, time: t, scale: scale)
+                .position(x: size.width / 2, y: size.height - 165 * scale)
+        case let .boss(center, bossSize, hp, level, hurt, charge, sprite):
+            BossView(hp: hp, level: level, hurt: hurt, charge: charge, sprite: sprite, time: t, scale: scale)
                 .frame(width: bossSize * size.height, height: bossSize * size.height)
                 .position(pt(center))
         case let .weakPoint(center, radius, hit, solid):
@@ -504,10 +505,17 @@ struct SlamView: View {
                             .rotationEffect(.degrees(6 * sin(time * 20)))
                             .padding(.top, 6 * scale)
                     } else {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: 54 * scale, weight: .black))
-                            .foregroundStyle(.white, color)
-                            .opacity(0.6 + 0.4 * sin(time * 12))
+                        // Boss Battle: a storm cloud over the zone, crackling, where the lightning will strike.
+                        Image(systemName: "cloud.bolt.fill")
+                            .font(.system(size: 64 * scale, weight: .black))
+                            .foregroundStyle(.white, Theme.sun)
+                            .shadow(color: JomSnapLayer.electric, radius: 12 * scale)
+                            .opacity(Int(time * 7) % 5 == 0 ? 0.55 : 1)
+                            .padding(.top, 10 * scale)
+                        Image(systemName: "bolt.fill")
+                            .font(.system(size: 40 * scale, weight: .black))
+                            .foregroundStyle(Theme.sun)
+                            .opacity(0.5 + 0.5 * sin(time * 12))
                             .frame(maxHeight: .infinity)
                     }
                 } else if let crate {
@@ -569,11 +577,13 @@ struct BeatMeter: View {
 
 // MARK: - Boss Battle
 
-/// The boss (a rendered Kenney character) with its health bar.
+/// The boss (a rendered Kenney character) with its health bar. It charges up its lightning through the round:
+/// an electric glow and sparks around it grow towards the snap, and it rises and swells a little.
 struct BossView: View {
     let hp: Double
     let level: Int
     let hurt: Bool
+    let charge: Double
     let sprite: String
     let time: Double
     let scale: CGFloat
@@ -593,20 +603,70 @@ struct BossView: View {
                 }
                 .frame(width: s * 1.4, height: s * 0.14)
                 .overlay(Capsule().stroke(Color.white, lineWidth: max(2, s * 0.02)))
-                Image(sprite)
-                    .resizable()
-                    .interpolation(.high)
-                    .scaledToFit()
-                    .frame(width: s * 0.95, height: s * 0.85)
-                    // Each boss after the first is bigger and redder.
-                    .scaleEffect(1 + 0.08 * CGFloat(min(level, 3)))
-                    .colorMultiply(hurt ? Color(red: 1, green: 0.45, blue: 0.45) : (level > 0 ? Color(red: 1, green: 0.85, blue: 0.85) : .white))
-                    .rotationEffect(.degrees(hurt ? 8 * sin(time * 50) : 2 * sin(time * 2)))
-                    .offset(y: CGFloat(sin(time * 2.5)) * s * 0.03)
-                    .shadow(color: Theme.navy.opacity(0.4), radius: 0, x: 0, y: s * 0.03)
+                ZStack {
+                    BossSparks(charge: charge, time: time)
+                        .frame(width: s * 1.5, height: s * 1.25)
+                    Image(sprite)
+                        .resizable()
+                        .interpolation(.high)
+                        .scaledToFit()
+                        .frame(width: s * 0.95, height: s * 0.85)
+                        // Each boss after the first is bigger and redder.
+                        .scaleEffect(1 + 0.08 * CGFloat(min(level, 3)))
+                        .colorMultiply(hurt ? Color(red: 1, green: 0.45, blue: 0.45) : (level > 0 ? Color(red: 1, green: 0.85, blue: 0.85) : .white))
+                        .shadow(color: JomSnapLayer.electric.opacity(0.9 * charge), radius: s * 0.08 * CGFloat(charge))
+                        .rotationEffect(.degrees(hurt ? 8 * sin(time * 50) : 2 * sin(time * 2) + 3 * charge * sin(time * 31)))
+                        .scaleEffect(1 + 0.06 * CGFloat(charge))
+                        .offset(y: CGFloat(sin(time * 2.5)) * s * 0.03 - s * 0.04 * CGFloat(charge))
+                        .shadow(color: Theme.navy.opacity(0.4), radius: 0, x: 0, y: s * 0.03)
+                }
             }
             .frame(width: g.size.width, height: g.size.height)
         }
+    }
+}
+
+/// The boss's electric glow and sparks while it charges up: more of them, and brighter, as `charge` goes from 0
+/// to 1. Each spark is a little zigzag that jumps to a new place several times a second.
+struct BossSparks: View {
+    let charge: Double
+    let time: Double
+
+    var body: some View {
+        Canvas { ctx, sz in
+            let c = CGPoint(x: sz.width / 2, y: sz.height / 2)
+            let r = min(sz.width, sz.height) / 2
+            let electric = JomSnapLayer.electric
+            let pulse = 0.85 + 0.15 * sin(time * 9)
+            let glow = (0.18 + 0.5 * charge) * pulse
+            ctx.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r * 0.9, width: 2 * r, height: 1.8 * r)),
+                     with: .radialGradient(Gradient(colors: [electric.opacity(glow), Color(red: 0.6, green: 0.4, blue: 1).opacity(glow * 0.5), .clear]),
+                                           center: c, startRadius: r * 0.2, endRadius: r))
+            let count = 2 + Int(charge * 7)
+            let frame = Int(time * 12)
+            for k in 0..<count {
+                // A new spot for every spark about 12 times a second.
+                var seed = UInt64(truncatingIfNeeded: frame &* 977 &+ k &* 131)
+                func rnd() -> CGFloat {
+                    seed = seed &* 6364136223846793005 &+ 1442695040888963407
+                    return CGFloat((seed >> 33) % 10000) / 10000
+                }
+                let a = rnd() * 2 * .pi
+                let d0 = r * (0.55 + 0.25 * rnd()), d1 = d0 + r * (0.2 + 0.2 * CGFloat(charge))
+                var path = Path()
+                path.move(to: CGPoint(x: c.x + cos(a) * d0, y: c.y + sin(a) * d0 * 0.9))
+                for j in 1...3 {
+                    let f = CGFloat(j) / 3
+                    let d = d0 + (d1 - d0) * f
+                    let wiggle = (rnd() - 0.5) * 0.5
+                    path.addLine(to: CGPoint(x: c.x + cos(a + wiggle * 0.4) * d, y: c.y + sin(a + wiggle * 0.4) * d * 0.9))
+                }
+                let w = max(1.5, r * 0.025)
+                ctx.stroke(path, with: .color(electric.opacity(0.6)), style: StrokeStyle(lineWidth: w * 3, lineCap: .round, lineJoin: .round))
+                ctx.stroke(path, with: .color(.white), style: StrokeStyle(lineWidth: w, lineCap: .round, lineJoin: .round))
+            }
+        }
+        .allowsHitTesting(false)
     }
 }
 

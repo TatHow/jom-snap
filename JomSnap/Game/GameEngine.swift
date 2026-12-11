@@ -45,7 +45,8 @@ final class GameEngine: ObservableObject {
     @Published private(set) var snapshot: Snapshot?
     @Published private(set) var snapshots: [Snapshot] = []
     @Published private(set) var isPaused = false
-    @Published private(set) var flash: Double = 0
+    /// When the last snapshot was taken (CACurrentMediaTime), for the SNAP! shutter and word.
+    @Published private(set) var snapAt: Double = -100
     @Published private(set) var scoreboardOrder: [Int] = []
     @Published private(set) var toast: String?
     @Published private(set) var round = 0
@@ -82,7 +83,10 @@ final class GameEngine: ObservableObject {
     @Published private(set) var faceTooClose = false
     private var closeBusy = false
     private var lastCloseCheck: Double = 0
-    private var lastTickSecond = -1
+    /// The last "o" of "Joooom" that played its note, so each new one plays once.
+    private var lastJomStep = -1
+    /// Statue Tag: whether the music was last stopped for a freeze.
+    private var musicFrozen = false
     private var judging = false
 
     private init() {
@@ -96,8 +100,9 @@ final class GameEngine: ObservableObject {
         case .modeIntro: return 9.0
         case .telegraph: return mode.telegraphDuration
         case .live: return mode.liveDuration
-        case .reveal: return 3.5
-        case .scoreboard: return 2.8
+        case .reveal: return 3.0
+        // Long enough to read what each player touched and what it was worth (Kelvin, 2026-12-11).
+        case .scoreboard: return 4.5
         default: return 0
         }
     }
@@ -237,9 +242,14 @@ final class GameEngine: ObservableObject {
         }
         // The intro scene leaves the get-ready card up.
         if ScreenshotDemo.scene == "intro", phase == .modeIntro, now - phaseStart > 2 { phaseStart = now - 2 }
+        // Hold the SNAP! moment a set time after the snap, or the points screen with all its lines in.
+        if ScreenshotDemo.hold == "snap", phase == .snapshot || phase == .reveal {
+            snapAt = now - ScreenshotDemo.snapAt
+            if phase == .reveal, now - phaseStart > 0.5 { phaseStart = now - 0.5 }
+        }
+        if ScreenshotDemo.hold == "scoreboard", phase == .scoreboard, now - phaseStart > 2.5 { phaseStart = now - 2.5 }
         #endif
         syncPlayers(now: now)
-        if flash > 0 { flash = max(0, flash - 0.06) }
         // Before the pause check: players who walked off during a pause must be found again to resume.
         if playersLocked { refind(now) }
 
@@ -287,6 +297,7 @@ final class GameEngine: ObservableObject {
         case .telegraph:
             mode.tick(phase: .telegraph, elapsed: elapsed, players: activePlayers)
             items = mode.items(phase: .telegraph, progress: progress)
+            followFreeze()
             if elapsed >= phaseDuration {
                 enter(.live)
                 banner = mode.banner(phase: .live)
@@ -298,10 +309,16 @@ final class GameEngine: ObservableObject {
             // Some games change their call mid-round ("SWAP!", "DUCK!").
             let call = mode.banner(phase: .live)
             if call != banner { banner = call }
-            let remaining = Int(ceil(phaseDuration - elapsed))
-            if remaining != lastTickSecond && remaining <= 3 && remaining > 0 {
-                lastTickSecond = remaining
-                SoundFX.shared.tick()
+            followFreeze()
+            // Each new "o" of "Joooom" plays a note, one step higher, and each "h" of Boss Battle's "Ohhhhh" an
+            // electric buzz (Rhythm Dodge keeps its own beat).
+            if let j = jomStretch {
+                let step = min(Self.jomSteps, Int(j * Double(Self.jomSteps)))
+                if step != lastJomStep {
+                    lastJomStep = step
+                    if mode.kind.thunderSnap { SoundFX.shared.charge(step) }
+                    else if mode.kind != .rhythmDodge { SoundFX.shared.jom(step) }
+                }
             }
             if elapsed >= phaseDuration { takeSnapshot() }
         case .snapshot:
@@ -325,7 +342,7 @@ final class GameEngine: ObservableObject {
         }
         phaseStart = CACurrentMediaTime()
         clock = phaseStart
-        lastTickSecond = -1
+        lastJomStep = -1
         if p == .results || p == .setup || p == .identify {
             resetPointer()
             pointerNeedsRelease = true
@@ -364,8 +381,10 @@ final class GameEngine: ObservableObject {
         case .telegraph, .live, .snapshot, .reveal, .scoreboard:
             track = Self.gameTrack(mode.kind)
             if phase == .snapshot || phase == .reveal { level = 0.35 }
-            // Statue Tag is musical statues: the music stops on red and carries on with the next round.
-            if mode.kind == .statueTag && (phase == .live || phase == .snapshot) { held = true }
+            // Statue Tag is musical statues: the music stops while a watcher looks, and at the snapshot.
+            if mode.kind == .statueTag {
+                held = phase == .snapshot || ((phase == .telegraph || phase == .live) && mode.freezing == true)
+            }
         }
         if isPaused { level = 0.2 }
         Music.shared.cue(track, intro: intro, level: level, held: held)
@@ -1366,6 +1385,7 @@ final class GameEngine: ObservableObject {
 
     private func startRound() {
         snapshot = nil
+        musicFrozen = false
         let inMode = isParty ? round % partyRoundsEach : round
         let ctx = RoundContext(round: inMode, roundsInMode: isParty ? partyRoundsEach : totalRounds, players: activePlayers,
                                settings: settings, level: stage.kind == mode.kind ? stage.index : 0, aspect: frameAspect)
@@ -1379,9 +1399,13 @@ final class GameEngine: ObservableObject {
     private func takeSnapshot() {
         guard let image = liveFrame else { return }
         enter(.snapshot)
-        banner = mode.banner(phase: .frozen)
-        flash = 1
-        SoundFX.shared.shutter()
+        // "SNAP!" now slams in along the bottom (JomSnapLayer), so only a game's own word ("BOOM!") goes on top.
+        let call = mode.banner(phase: .frozen)
+        banner = call == "SNAP!" ? "" : call
+        // SNAP!: the shutter closes and opens on the photo (ShutterFlash), with its sound. Boss Battle's snap is
+        // a lightning strike instead (StormFlash, LightningLayer).
+        snapAt = CACurrentMediaTime()
+        if mode.kind.thunderSnap { SoundFX.shared.thunder() } else { SoundFX.shared.shutter() }
         var poses: [Int: Pose] = [:]
         for p in activePlayers { if let pose = p.pose { poses[p.id] = pose } }
         items = mode.items(phase: .frozen, progress: 1)
@@ -1427,7 +1451,17 @@ final class GameEngine: ObservableObject {
             guard var r = results[id] else { players[i].lastDelta = 0; continue }
             // Every game scores a round from 0 to 10 (Kelvin, 2026-12-11: "Review all point systems and make
             // sure they make sense"). Three clean rounds in a row add a +5 "On fire" bonus.
+            let raw = r.lines.reduce(0) { $0 + $1.points }
             r.delta = Judge.capped(r.delta)
+            // The points screen's lines add up to the round's points: a line for the 0-to-10 limit when it
+            // kicks in, and the note as the one line of a game that gave none.
+            if r.lines.isEmpty {
+                r.lines = [ScoreLine(r.note.isEmpty ? "Round points" : r.note, r.delta, symbol: "star.fill")]
+            } else if raw > r.delta {
+                r.lines.append(ScoreLine("A round is worth 10 at most", r.delta - raw, symbol: "10.circle.fill"))
+            } else if raw < r.delta {
+                r.lines.append(ScoreLine("A round never goes below 0", r.delta - raw, symbol: "0.circle.fill"))
+            }
             r.bonus = 0
             if r.streakEligible {
                 if r.clean {
@@ -1435,6 +1469,7 @@ final class GameEngine: ObservableObject {
                     if players[i].cleanStreak >= 3 {
                         r.bonus = Self.fireBonus
                         r.note += " On fire!"
+                        r.lines.append(ScoreLine("3 clean rounds in a row", Self.fireBonus, symbol: "flame.fill"))
                         players[i].cleanStreak = 0
                     }
                 } else {
@@ -1461,6 +1496,26 @@ final class GameEngine: ObservableObject {
             SoundFX.shared.chime()
             if settings.announcer { SoundFX.shared.say("Clean!") }
         }
+    }
+
+    /// "Joooom... SNAP!" (Kelvin, 2026-12-11): through the live part the word stretches an "o" at a time towards
+    /// the snapshot, instead of a 3-2-1 countdown and a GO! in the middle of the screen. 0...1, or nil when it
+    /// isn't showing (outside the live part, or before a game's `jomFrom`).
+    var jomStretch: Double? {
+        guard phase == .live else { return nil }
+        let from = max(0, min(mode.jomFrom, phaseDuration - 0.6))
+        guard elapsed >= from else { return nil }
+        return min(1, (elapsed - from) / max(0.3, phaseDuration - from))
+    }
+
+    /// How many "o"s "Joooom" grows (each one plays a note).
+    static let jomSteps = 12
+
+    /// Statue Tag: stops the music while a watcher looks and starts it again when they all look away.
+    private func followFreeze() {
+        guard let f = mode.freezing, f != musicFrozen else { return }
+        musicFrozen = f
+        updateMusic()
     }
 
     private func showScoreboard() {
@@ -1648,7 +1703,9 @@ final class GameEngine: ObservableObject {
 /// `-JomSnapDemo <title|identify|controls|staging|stages|missing|results|players|settings|crashlog|crashtest|dodge|game|intro>`,
 /// `-JomSnapDemoPortrait YES|NO` and optionally `-JomSnapDemoAspect <width / height>`, `-JomSnapDemoRound <0-based round>`
 /// (dodge, game), `-JomSnapDemoMode <ModeKind raw value>` and `-JomSnapDemoStage <0-based stage>` (game, intro, stages),
-/// `-JomSnapDemoFreeze <0...1>` (game: hold the round that far into its live part). Never in Release builds.
+/// `-JomSnapDemoFreeze <0...1>` (game: hold the round that far into its live part), `-JomSnapDemoHold snap|scoreboard`
+/// with `-JomSnapDemoSnapAt <seconds>` (game: hold the SNAP! moment that long after the snap, or the points screen).
+/// Never in Release builds.
 enum ScreenshotDemo {
     static var scene: String? { UserDefaults.standard.string(forKey: "JomSnapDemo") }
     static var portrait: Bool { UserDefaults.standard.bool(forKey: "JomSnapDemoPortrait") }
@@ -1662,6 +1719,9 @@ enum ScreenshotDemo {
     static var stage: Int { max(0, min(GameStage.count - 1, UserDefaults.standard.integer(forKey: "JomSnapDemoStage"))) }
     /// How far into the live part the game scene holds its round (0 = it plays on).
     static var freeze: Double { min(0.95, max(0, UserDefaults.standard.double(forKey: "JomSnapDemoFreeze"))) }
+    /// "snap" holds the snapshot moment `snapAt` seconds after the snap; "scoreboard" holds the points screen.
+    static var hold: String { UserDefaults.standard.string(forKey: "JomSnapDemoHold") ?? "" }
+    static var snapAt: Double { max(0, UserDefaults.standard.double(forKey: "JomSnapDemoSnapAt")) }
     /// The dodge, game and intro scenes play the TV way: whole bodies, standing back from the camera.
     static var fullBody: Bool { scene == "dodge" || scene == "game" || scene == "intro" }
 
@@ -1788,10 +1848,18 @@ extension GameEngine {
         var poses: [Pose] = []
         // The missing scene: the player on the right steps out of view a second after the players lock.
         let gone = ScreenshotDemo.scene == "missing" && (ScreenshotDemo.lockedAt.map { CACurrentMediaTime() - $0 > 1 } ?? false)
+        // Statue Tag: everyone dances while the watchers look away (a hop, arms up and down, a side-to-side
+        // groove), and stands still while one looks, except the player on the right, who keeps wiggling.
+        let statue = mode.kind == .statueTag && (phase == .telegraph || phase == .live)
+        let frozen = mode.freezing == true
         for (i, x) in xs.enumerated() where !(gone && i == 2) {
             if ScreenshotDemo.fullBody {
-                // Swaying a little, like people waiting for the snap.
-                poses.append(Self.demoFullPose(x: x + 0.015 * CGFloat(sin(time * 1.3 + Double(i) * 2))))
+                if statue && (!frozen || i == 2) {
+                    poses.append(Self.demoFullPose(x: x, dance: frozen ? 2 : i, time: time))
+                } else {
+                    // Swaying a little, like people waiting for the snap.
+                    poses.append(Self.demoFullPose(x: x + 0.015 * CGFloat(sin(time * 1.3 + Double(i) * 2))))
+                }
             } else {
                 poses.append(Self.demoPose(x: x, portrait: portrait, point: i == 1 && onTile ? target : nil))
             }
@@ -1799,18 +1867,30 @@ extension GameEngine {
         ingest(image, poses, 0.6)
     }
 
-    /// A whole standing body in a landscape camera picture, about three quarters of the picture tall.
-    private static func demoFullPose(x: CGFloat) -> Pose {
+    /// A whole standing body in a landscape camera picture, about three quarters of the picture tall. `dance`
+    /// moves it: 0 hops every second and a half, 1 waves both arms up and down, 2 grooves side to side.
+    private static func demoFullPose(x: CGFloat, dance: Int? = nil, time: Double = 0) -> Pose {
+        var lift: CGFloat = 0, sway: CGFloat = 0, up: CGFloat = 0
+        switch dance {
+        case 0: lift = time.truncatingRemainder(dividingBy: 1.5) < 0.35 ? 0.12 : 0
+        case 1: up = CGFloat(0.5 + 0.5 * sin(time * 8))
+        case 2: sway = 0.04 * CGFloat(sin(time * 7))
+        default: break
+        }
+        let x = x + sway
+        func y(_ v: CGFloat) -> CGFloat { v - lift }
+        // Arms from hanging down (up = 0) to straight up over the head (up = 1).
+        let elbowY = 0.41 - up * 0.27, wristY = 0.52 - up * 0.44
         let p: [Joint: CGPoint] = [
-            .nose: CGPoint(x: x, y: 0.2), .leftEye: CGPoint(x: x + 0.008, y: 0.19), .rightEye: CGPoint(x: x - 0.008, y: 0.19),
-            .leftEar: CGPoint(x: x + 0.018, y: 0.195), .rightEar: CGPoint(x: x - 0.018, y: 0.195),
-            .neck: CGPoint(x: x, y: 0.27),
-            .leftShoulder: CGPoint(x: x + 0.045, y: 0.28), .rightShoulder: CGPoint(x: x - 0.045, y: 0.28),
-            .leftElbow: CGPoint(x: x + 0.06, y: 0.41), .rightElbow: CGPoint(x: x - 0.06, y: 0.41),
-            .leftWrist: CGPoint(x: x + 0.065, y: 0.52), .rightWrist: CGPoint(x: x - 0.065, y: 0.52),
-            .root: CGPoint(x: x, y: 0.53), .leftHip: CGPoint(x: x + 0.03, y: 0.53), .rightHip: CGPoint(x: x - 0.03, y: 0.53),
-            .leftKnee: CGPoint(x: x + 0.032, y: 0.72), .rightKnee: CGPoint(x: x - 0.032, y: 0.72),
-            .leftAnkle: CGPoint(x: x + 0.034, y: 0.9), .rightAnkle: CGPoint(x: x - 0.034, y: 0.9),
+            .nose: CGPoint(x: x, y: y(0.2)), .leftEye: CGPoint(x: x + 0.008, y: y(0.19)), .rightEye: CGPoint(x: x - 0.008, y: y(0.19)),
+            .leftEar: CGPoint(x: x + 0.018, y: y(0.195)), .rightEar: CGPoint(x: x - 0.018, y: y(0.195)),
+            .neck: CGPoint(x: x, y: y(0.27)),
+            .leftShoulder: CGPoint(x: x + 0.045, y: y(0.28)), .rightShoulder: CGPoint(x: x - 0.045, y: y(0.28)),
+            .leftElbow: CGPoint(x: x + 0.06, y: y(elbowY)), .rightElbow: CGPoint(x: x - 0.06, y: y(elbowY)),
+            .leftWrist: CGPoint(x: x + 0.065, y: y(wristY)), .rightWrist: CGPoint(x: x - 0.065, y: y(wristY)),
+            .root: CGPoint(x: x, y: y(0.53)), .leftHip: CGPoint(x: x + 0.03, y: y(0.53)), .rightHip: CGPoint(x: x - 0.03, y: y(0.53)),
+            .leftKnee: CGPoint(x: x + 0.032, y: y(0.72)), .rightKnee: CGPoint(x: x - 0.032, y: y(0.72)),
+            .leftAnkle: CGPoint(x: x + 0.034, y: y(0.9)), .rightAnkle: CGPoint(x: x - 0.034, y: y(0.9)),
         ]
         return Pose(points: p)
     }
