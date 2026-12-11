@@ -4,6 +4,8 @@ enum ModeKind: String, CaseIterable, Identifiable {
     case boxDodge, holeInWall, statueTag, funnyFaces
     case laserGrid, mirrorMe, paintSplat, hotPotato, rubberBand
     case teamShape, rhythmDodge, bossBattle
+    // New in 1.12 (Kelvin, 2026-12-11: "Add a few more full fledged camera based games").
+    case superSave, popUpPals, rocketPump
 
     var id: String { rawValue }
 
@@ -21,6 +23,9 @@ enum ModeKind: String, CaseIterable, Identifiable {
         case .teamShape: return "Team Shape"
         case .rhythmDodge: return "Rhythm Dodge"
         case .bossBattle: return "Boss Battle"
+        case .superSave: return "Super Save"
+        case .popUpPals: return "Pop-Up Pals"
+        case .rocketPump: return "Rocket Pump"
         }
     }
 
@@ -28,33 +33,42 @@ enum ModeKind: String, CaseIterable, Identifiable {
         switch self {
         case .boxDodge: return "Dodge the box buddies, grab the stars!"
         case .holeInWall: return "A wall is coming! Make your body fit the hole."
-        case .statueTag: return "Dance on green. FREEZE on red!"
+        case .statueTag: return "Dance while the watcher looks away. FREEZE when it turns!"
         case .funnyFaces: return "Copy the silly face before the snap!"
         case .laserGrid: return "Duck and weave between the lasers. The snap can come any time!"
         case .mirrorMe: return "One player strikes a pose. Everyone else copies it!"
         case .paintSplat: return "Pop the blobs in your team's color. Stay away from the others!"
-        case .hotPotato: return "The bomb hops onto heads. Don't be under it when it blows!"
+        case .hotPotato: return "The hot potato hops onto heads. Don't be under it when it blows!"
         case .rubberBand: return "Jump over the low band, duck under the high one!"
-        case .teamShape: return "Work together to fill the shape with your bodies!"
-        case .rhythmDodge: return "Blocks slam down on the beat. Dodge every one!"
+        case .teamShape: return "Work together to cover the shape with your bodies!"
+        case .rhythmDodge: return "Crates slam down on the beat. Dodge every one!"
         case .bossBattle: return "Punch the boss's weak spots, dodge its slams!"
+        case .superSave: return "Block every ball with your hands. Don't touch the bombs!"
+        case .popUpPals: return "Bop the pals when they pop up. Leave the spiky ones!"
+        case .rocketPump: return "Pump your arms to fuel your rocket. Stop in the green zone!"
         }
     }
 
+    /// The scoring rules, one line for the how-to-play card. Every game scores a round from 0 to 10 (Kelvin,
+    /// 2026-12-11: "Review all point systems and make sure they make sense"), so games compare fairly in Party
+    /// mode and stage stars mean the same everywhere. Three clean rounds in a row add a +5 "On fire" bonus.
     var scoring: String {
         switch self {
-        case .boxDodge: return "Bonk −1 to −3 · Star +3 · Clean round +5"
-        case .holeInWall: return "+1 per body part in the hole · Perfect fit +5"
-        case .statueTag: return "Freeze +3 · Dance on green +1"
-        case .funnyFaces: return "Match +5 · Nice try +1"
-        case .laserGrid: return "Zapped −1 to −3 · Clean round +5"
-        case .mirrorMe: return "Up to +6 for a close copy · Leader +1 per good copy"
-        case .paintSplat: return "Your color +2 · Wrong color −1"
-        case .hotPotato: return "Safe +2 · Boom −3"
-        case .rubberBand: return "Cleared +3 · Caught −2"
-        case .teamShape: return "Up to +10 each for filling the shape"
-        case .rhythmDodge: return "+1 per clean beat · Full combo +5"
-        case .bossBattle: return "Weak spot +2 · Slammed −1 to −3 · Boss down +5"
+        case .boxDodge: return "Clean dodge +6 · Star +2 each · Bonks cost dodge points (head: all 6)"
+        case .holeInWall: return "Up to 10 for fitting the hole · A perfect fit is 10"
+        case .statueTag: return "Perfect freeze +7 · Danced while it looked away +3"
+        case .funnyFaces: return "The right face 10 · Close +1 to +5"
+        case .laserGrid: return "Untouched 10 · Zapped arm or leg −3, body −5, head: no points"
+        case .mirrorMe: return "Up to 10 for a close copy · The leader gets the copiers' average"
+        case .paintSplat: return "Your color +2 · Wrong color −1 · Black ink −2 · Up to 10"
+        case .hotPotato: return "Safe at the boom +7 · Got out from under it +3"
+        case .rubberBand: return "Cleared +8, big clearance +2 · Nearly +3"
+        case .teamShape: return "Team cover up to +6 · Your own coins up to +4"
+        case .rhythmDodge: return "+1 per clean beat · No misses +2"
+        case .bossBattle: return "Weak spot +2 (up to 3) · Dodged the slam +4"
+        case .superSave: return "Save +2 (5 shots) · Touched a bomb −2"
+        case .popUpPals: return "Bop a pal +1 · Gold coin +3 · Spiky −2 · Up to 10"
+        case .rocketPump: return "In the green zone 10 · Close +3 to +6 · Too much: it wobbles"
         }
     }
 
@@ -73,6 +87,9 @@ enum ModeKind: String, CaseIterable, Identifiable {
         case .teamShape: return "TileTeam"
         case .rhythmDodge: return "TileRhythm"
         case .bossBattle: return "TileBoss"
+        case .superSave: return "TileSave"
+        case .popUpPals: return "TilePals"
+        case .rocketPump: return "TileRocket"
         }
     }
 
@@ -90,6 +107,9 @@ enum ModeKind: String, CaseIterable, Identifiable {
         case .teamShape: return "person.3.fill"
         case .rhythmDodge: return "music.note"
         case .bossBattle: return "bolt.shield.fill"
+        case .superSave: return "soccerball"
+        case .popUpPals: return "hand.tap.fill"
+        case .rocketPump: return "flame.circle.fill"
         }
     }
 
@@ -108,8 +128,14 @@ enum ModeKind: String, CaseIterable, Identifiable {
         case .teamShape: return [c(0.3, 0.9, 0.85), c(0.2, 0.5, 0.95)]
         case .rhythmDodge: return [c(0.85, 0.35, 1.0), c(1.0, 0.35, 0.6)]
         case .bossBattle: return [c(0.45, 0.3, 0.85), c(0.15, 0.1, 0.35)]
+        case .superSave: return [c(0.3, 0.88, 0.45), c(0.1, 0.5, 0.35)]
+        case .popUpPals: return [c(1.0, 0.72, 0.2), c(0.55, 0.82, 0.25)]
+        case .rocketPump: return [c(0.35, 0.62, 1.0), c(0.92, 0.3, 0.45)]
         }
     }
+
+    /// Shown with a NEW! badge on the game picker.
+    var isNew: Bool { [.superSave, .popUpPals, .rocketPump].contains(self) }
 
     /// Fewest players the mode needs to be fun. Below this it still runs, with a computer stand-in where needed.
     var minPlayers: Int {
@@ -133,6 +159,9 @@ enum ModeKind: String, CaseIterable, Identifiable {
         case .teamShape: return TeamShapeMode()
         case .rhythmDodge: return RhythmDodgeMode()
         case .bossBattle: return BossBattleMode()
+        case .superSave: return SuperSaveMode()
+        case .popUpPals: return PopUpPalsMode()
+        case .rocketPump: return RocketPumpMode()
         }
     }
 }
@@ -143,14 +172,16 @@ enum MenuTile: Hashable {
     case party
 }
 
-/// The game picker in pages: one row of 5 across the top of the screen (landscape), or 2 × 2 (portrait),
-/// so players stay visible below it. The left and right arrows move between pages and wrap around.
+/// The game picker in pages along the top of the screen, so players stay visible below it: two rows of 5 on a
+/// wide screen, three rows of 2 upright (Kelvin, 2026-12-11: "Put more game tiles per screen"). The left and
+/// right arrows move between pages and wrap around.
 enum MenuPages {
     static let all: [MenuTile] = [.mode(.boxDodge), .mode(.holeInWall), .mode(.statueTag), .mode(.funnyFaces), .party,
-                                  .mode(.laserGrid), .mode(.mirrorMe), .mode(.paintSplat), .mode(.hotPotato), .mode(.rubberBand),
-                                  .mode(.teamShape), .mode(.rhythmDodge), .mode(.bossBattle)]
+                                  .mode(.superSave), .mode(.popUpPals), .mode(.rocketPump), .mode(.laserGrid), .mode(.mirrorMe),
+                                  .mode(.paintSplat), .mode(.hotPotato), .mode(.rubberBand), .mode(.teamShape),
+                                  .mode(.rhythmDodge), .mode(.bossBattle)]
 
-    static func perPage(portrait: Bool) -> Int { portrait ? 4 : 5 }
+    static func perPage(portrait: Bool) -> Int { portrait ? 6 : 10 }
 
     static func pageCount(_ total: Int, portrait: Bool) -> Int {
         max(1, (total + perPage(portrait: portrait) - 1) / perPage(portrait: portrait))
@@ -173,18 +204,21 @@ enum MenuPages {
 enum MenuLayout {
     static func rect(_ i: Int, count: Int, portrait: Bool = false) -> CGRect {
         let cols = portrait ? 2 : 5
-        let rows = portrait ? 2 : 1
-        let left: CGFloat = portrait ? 0.17 : 0.12, right: CGFloat = 1 - left
-        let top: CGFloat = portrait ? 0.1 : 0.13, bottom: CGFloat = portrait ? 0.4 : 0.42
-        let gapX: CGFloat = portrait ? 0.03 : 0.015, gapY: CGFloat = 0.015
+        let rows = portrait ? 3 : 2
+        let left: CGFloat = portrait ? 0.17 : 0.115, right: CGFloat = 1 - left
+        let top: CGFloat = portrait ? 0.1 : 0.12, bottom: CGFloat = portrait ? 0.52 : 0.585
+        let gapX: CGFloat = portrait ? 0.03 : 0.012, gapY: CGFloat = portrait ? 0.012 : 0.02
         let w = (right - left - gapX * CGFloat(cols - 1)) / CGFloat(cols)
         let h = (bottom - top - gapY * CGFloat(rows - 1)) / CGFloat(rows)
-        // A short last page stays centered.
-        let inRow = portrait ? min(cols, count - (i / cols) * cols) : count
-        let shift = CGFloat(cols - max(1, min(cols, inRow))) * (w + gapX) / 2
+        // A short last row stays centered.
         let row = i / cols, col = i % cols
+        let inRow = max(1, min(cols, count - row * cols))
+        let shift = CGFloat(cols - inRow) * (w + gapX) / 2
         return CGRect(x: left + shift + CGFloat(col) * (w + gapX), y: top + CGFloat(row) * (h + gapY), width: w, height: h)
     }
+
+    /// How much smaller a tile's contents are drawn than a full-size tile (two rows of tiles instead of one).
+    static func tileScale(portrait: Bool) -> CGFloat { portrait ? 0.56 : 0.46 }
 
     static func tileIndex(at p: CGPoint, count: Int, portrait: Bool = false) -> Int? {
         (0..<count).first { rect($0, count: count, portrait: portrait).contains(p) }
@@ -192,8 +226,8 @@ enum MenuLayout {
 
     /// The left (-1) or right (1) arrow, level with the tiles. A bit larger than it looks, so it's easy to hit.
     static func arrowRect(_ d: Int, portrait: Bool = false) -> CGRect {
-        let w: CGFloat = portrait ? 0.16 : 0.11, h: CGFloat = portrait ? 0.14 : 0.26
-        let cy: CGFloat = portrait ? 0.25 : 0.275
+        let w: CGFloat = portrait ? 0.16 : 0.105, h: CGFloat = portrait ? 0.14 : 0.26
+        let cy: CGFloat = portrait ? 0.31 : 0.35
         let x: CGFloat = d < 0 ? 0.0 : 1 - w
         return CGRect(x: x, y: cy - h / 2, width: w, height: h)
     }
@@ -208,6 +242,27 @@ enum IdentifyLayout {
     }
 }
 
+/// Where the results screen's choices sit: one row along the top, like the game picker used to be.
+enum ResultsLayout {
+    static func rect(_ i: Int, count: Int, portrait: Bool = false) -> CGRect {
+        let cols = portrait ? 2 : max(1, count)
+        let left: CGFloat = portrait ? 0.17 : 0.12, right: CGFloat = 1 - left
+        let top: CGFloat = portrait ? 0.1 : 0.13, bottom: CGFloat = portrait ? 0.4 : 0.42
+        let rows = portrait ? 2 : 1
+        let gapX: CGFloat = portrait ? 0.03 : 0.015, gapY: CGFloat = 0.015
+        let fullCols = portrait ? 2 : 5
+        let w = (right - left - gapX * CGFloat(fullCols - 1)) / CGFloat(fullCols)
+        let h = (bottom - top - gapY * CGFloat(rows - 1)) / CGFloat(rows)
+        let row = i / cols, col = i % cols
+        let inRow = max(1, min(cols, count - row * cols))
+        let shift = CGFloat(fullCols - inRow) * (w + gapX) / 2
+        return CGRect(x: left + shift + CGFloat(col) * (w + gapX), y: top + CGFloat(row) * (h + gapY), width: w, height: h)
+    }
+
+    static func tileIndex(at p: CGPoint, count: Int, portrait: Bool = false) -> Int? {
+        (0..<count).first { rect($0, count: count, portrait: portrait).contains(p) }
+    }
+}
 
 enum RoundPhase {
     case telegraph, live, frozen
@@ -218,9 +273,15 @@ struct RoundContext {
     let roundsInMode: Int
     let players: [Player]
     let settings: GameSettings
-    var stage: BoxStage = .jellyPark
+    /// The stage being played, 0 to 9 (see Stages.swift): every game gets harder stage by stage.
+    var level: Int = 0
     /// Width / height of the camera image: about 1.78 in landscape, 0.56 in portrait.
     var aspect: CGFloat = 16.0 / 9.0
+
+    /// Dodge & Grab's own stage settings.
+    var stage: BoxStage { BoxStage(rawValue: max(0, min(9, level))) ?? .jellyPark }
+    /// 0 on the first stage, 1 on the last.
+    var hardness: CGFloat { CGFloat(max(0, min(9, level))) / 9 }
 
     var poses: [Pose] { players.compactMap(\.pose) }
 
@@ -296,15 +357,32 @@ extension GameMode {
 
 func clamp(_ v: CGFloat, _ lo: CGFloat, _ hi: CGFloat) -> CGFloat { min(hi, max(lo, v)) }
 
-// MARK: - Stages
 
-enum BoxTheme: String, Codable {
+// MARK: - Dodge & Grab stages
+
+/// The box buddies' looks, one per world: Kenney models (CC0) rendered to PNG, eight of each (Cube Pets, Food,
+/// Holiday, Space and Graveyard kits). They replaced the buddies drawn in code (Kelvin, 2026-12-11: "Use proper
+/// free art assets instead of vector art in all game modes").
+enum BoxTheme: String, CaseIterable {
     case jelly, fruit, gift, robot, monster
+
+    var sprites: [String] {
+        switch self {
+        case .jelly: return ["PetBunny", "PetCat", "PetDog", "PetPig", "PetKoala", "PetPanda", "PetMonkey", "PetElephant"]
+        case .fruit: return ["FoodWatermelon", "FoodPineapple", "FoodApple", "FoodOrange", "FoodBanana", "FoodLemon", "FoodPear", "FoodCoconut"]
+        case .gift: return ["GiftCubeA", "GiftRectA", "GiftRoundA", "GiftCubeB", "GiftRectB", "GiftRoundB", "GiftGingerbread", "GiftSnowman"]
+        case .robot: return ["SpaceAlien", "SpaceAstroA", "SpaceAstroB", "SpaceRover", "SpaceUfoA", "SpaceUfoB", "SpaceUfoC", "SpaceMeteor"]
+        case .monster: return ["SpookyGhost", "SpookySkeleton", "SpookyZombie", "SpookyVampire", "SpookyPumpkin", "SpookyOrc", "SpookyKeeper", "SpookyPumpkinTall"]
+        }
+    }
+
+    func sprite(_ variant: Int) -> String { sprites[abs(variant) % sprites.count] }
 }
 
 struct BoxLook {
     let theme: BoxTheme
     let variant: Int
+    var sprite: String { theme.sprite(variant) }
 }
 
 enum BoxStage: Int, CaseIterable, Identifiable {
@@ -313,24 +391,7 @@ enum BoxStage: Int, CaseIterable, Identifiable {
     var id: Int { rawValue }
     var number: Int { rawValue + 1 }
 
-    var title: String {
-        ["Jelly Park", "Bubble Garden", "Fruit Stall", "Night Market", "Gift Factory",
-         "Toy Town", "Robot Lab", "Space Station", "Monster Island", "Thunder Castle"][rawValue]
-    }
-
     var theme: BoxTheme { [BoxTheme.jelly, .fruit, .gift, .robot, .monster][rawValue / 2] }
-
-    var colors: [Color] {
-        let c: [(Double, Double, Double, Double, Double, Double)] = [
-            (1.0, 0.55, 0.75, 0.6, 0.45, 1.0), (0.45, 0.9, 1.0, 0.35, 0.65, 1.0),
-            (0.6, 0.85, 0.2, 0.95, 0.6, 0.1), (1.0, 0.55, 0.25, 0.48, 0.24, 0.72),
-            (1.0, 0.35, 0.35, 0.25, 0.5, 1.0), (1.0, 0.76, 0.2, 1.0, 0.36, 0.62),
-            (0.3, 0.85, 1.0, 0.25, 0.31, 0.65), (0.35, 0.25, 0.8, 0.08, 0.06, 0.25),
-            (0.35, 0.85, 0.55, 0.18, 0.55, 0.35), (0.48, 0.36, 1.0, 0.17, 0.12, 0.35),
-        ]
-        let v = c[rawValue]
-        return [Color(red: v.0, green: v.1, blue: v.2), Color(red: v.3, green: v.4, blue: v.5)]
-    }
 
     /// Box buddies on screen in a round (0-based). Never fewer than 3 (Kelvin, 2026-12-10).
     func boxCount(round r: Int) -> Int {
@@ -346,9 +407,6 @@ enum BoxStage: Int, CaseIterable, Identifiable {
         return max(1, total - max(1, (total + 1) / 3))
     }
 
-    /// Stars to grab from round 3 on.
-    var goodies: Int { [1, 2, 2, 2, 2, 3, 3, 3, 3, 4][rawValue] }
-
     var speed: ClosedRange<CGFloat> {
         let lo = 0.06 + CGFloat(rawValue) * 0.01
         return lo...(lo + 0.04)
@@ -360,6 +418,11 @@ enum BoxStage: Int, CaseIterable, Identifiable {
     var turnsFromRound: Int { rawValue >= 6 ? 3 : 4 }
     /// From stage 6, stars drift too.
     var driftingStars: Bool { rawValue >= 5 }
+    /// How far from the body stars sit, in body heights: further out on later stages.
+    var starReach: ClosedRange<CGFloat> {
+        let lo = 0.22 + CGFloat(rawValue) * 0.012
+        return lo...(lo + 0.16)
+    }
 }
 
 // MARK: - Dodge & Grab
@@ -371,6 +434,9 @@ final class BoxDodgeMode: GameMode {
     var needsOutlines: Bool { true }
     var quietLiveHUD: Bool { true }
     private(set) var stage: BoxStage = .jellyPark
+
+    /// Two stars to grab every round, +2 each, on top of 6 for a clean dodge: 10 at most, like every game.
+    static let starsPerRound = 2
 
     /// A box buddy. Still ones have no legs and keep their spot all round. Moving ones bounce around the play
     /// area; each leg is a velocity that starts at `at` seconds into the round, so in later rounds a box can
@@ -386,11 +452,13 @@ final class BoxDodgeMode: GameMode {
     private var xRange: ClosedRange<CGFloat> = 0.03...0.97
     private var yRange: ClosedRange<CGFloat> = 0.1...0.95
     private var tabletop = false
+    private var aspect: CGFloat = 16.0 / 9.0
     /// This round's moving boxes change direction mid-round.
     private var turns = false
 
     func startRound(_ ctx: RoundContext) {
         stage = ctx.stage
+        aspect = ctx.aspect
         collected = []
         let r = ctx.round
         telegraphDuration = max(2.0, 2.8 - Double(r) * 0.08) + ctx.settings.tvDelay
@@ -412,6 +480,7 @@ final class BoxDodgeMode: GameMode {
         xRange = 0.03...0.97
         yRange = top...bottom
         // Smaller boxes than before (Kelvin, 2026-12-10); tabletop players sit close, so a bit bigger there.
+        // Square in camera-height units, so the buddy art fills its box and a bonk is a touch on the picture.
         let grow: CGFloat = table ? 1.3 : 1
         let total = min(stage.boxCount(round: r), table ? 5 : 7)
         let moving = stage.movingCount(round: r, of: total)
@@ -425,7 +494,8 @@ final class BoxDodgeMode: GameMode {
         var placed: [CGRect] = []
         boxes = []
         for i in 0..<total {
-            let w = CGFloat.random(in: 0.07...0.1) * grow * wf, hh = CGFloat.random(in: 0.1...0.145) * grow * hf
+            let side = CGFloat.random(in: 0.11...0.145) * grow * hf
+            let w = side / max(0.2, aspect), hh = side
             let still = i >= moving
             let maxX = 0.97 - w, maxY = max(top, bottom - hh)
             var rect = CGRect(x: 0.5, y: top, width: w, height: hh)
@@ -464,27 +534,25 @@ final class BoxDodgeMode: GameMode {
                     }
                 }
             }
-            boxes.append(MovingBox(origin: rect, legs: legs, look: BoxLook(theme: stage.theme, variant: i + Int.random(in: 0..<4))))
+            boxes.append(MovingBox(origin: rect, legs: legs, look: BoxLook(theme: stage.theme, variant: i + Int.random(in: 0..<8))))
         }
 
-        // Stars to grab, from round 3 on, placed where players can reach them.
+        // Two stars to grab every round, placed where players can reach them: further out on later stages.
         goodies = []
-        if r >= 2 {
-            for i in 0..<stage.goodies {
-                let anchor = ps.isEmpty ? nil : ps[i % ps.count]
-                let ph = table ? 0.55 * hf : (anchor?.height ?? h)
-                let cx = (table ? anchor?.head?.x : nil) ?? anchor?.center.x ?? CGFloat.random(in: 0.2...0.8)
-                let cy = table ? clamp((anchor?.head?.y ?? headY) + 0.1, top + 0.1, bottom - 0.1) : (anchor?.center.y ?? (top + bottom) / 2)
-                var c = CGPoint.zero
-                for _ in 0..<10 {
-                    let a = CGFloat.random(in: 0...(2 * .pi))
-                    let d = ph * CGFloat.random(in: 0.25...0.42)
-                    c = CGPoint(x: clamp(cx + cos(a) * d * wf * wf, 0.06, 0.94), y: clamp(cy - abs(sin(a)) * d * 1.1, top + 0.03, bottom - 0.05))
-                    if !placed.contains(where: { $0.insetBy(dx: -0.04, dy: -0.04).contains(c) }) { break }
-                }
-                let drift = stage.driftingStars ? CGFloat.random(in: 0.015...0.03) * (Bool.random() ? 1 : -1) : 0
-                goodies.append(Goodie(origin: c, radius: max(0.04, ph * 0.075), vx: drift, phase: Double.random(in: 0...6)))
+        for i in 0..<Self.starsPerRound {
+            let anchor = ps.isEmpty ? nil : ps[i % ps.count]
+            let ph = table ? 0.55 * hf : (anchor?.height ?? h)
+            let cx = (table ? anchor?.head?.x : nil) ?? anchor?.center.x ?? CGFloat.random(in: 0.2...0.8)
+            let cy = table ? clamp((anchor?.head?.y ?? headY) + 0.1, top + 0.1, bottom - 0.1) : (anchor?.center.y ?? (top + bottom) / 2)
+            var c = CGPoint.zero
+            for _ in 0..<10 {
+                let a = CGFloat.random(in: 0...(2 * .pi))
+                let d = ph * CGFloat.random(in: stage.starReach)
+                c = CGPoint(x: clamp(cx + cos(a) * d * wf * wf, 0.06, 0.94), y: clamp(cy - abs(sin(a)) * d * 1.1, top + 0.03, bottom - 0.05))
+                if !placed.contains(where: { $0.insetBy(dx: -0.04, dy: -0.04).contains(c) }) { break }
             }
+            let drift = stage.driftingStars ? CGFloat.random(in: 0.015...0.03) * (Bool.random() ? 1 : -1) : 0
+            goodies.append(Goodie(origin: c, radius: max(0.04, ph * 0.075), vx: drift, phase: Double.random(in: 0...6)))
         }
     }
 
@@ -546,7 +614,11 @@ final class BoxDodgeMode: GameMode {
     }
 
     func judge(poses: [Int: Pose], outlines: [Int: [CGPoint]], players: [Player], settings: GameSettings) -> [Int: RoundResult] {
-        let finals = boxes.map { rect($0, t: endTime) }
+        // The art doesn't reach the very corners of its box, so the corners don't bonk.
+        let finals = boxes.map { b -> CGRect in
+            let r = rect(b, t: endTime)
+            return r.insetBy(dx: r.width * 0.08, dy: r.height * 0.08)
+        }
         let stars = goodies.map { (center($0, t: endTime), $0.radius) }
         let parts = BodyPart.scored(upperBodyOnly: settings.upperBodyOnly || tabletop)
         var out: [Int: RoundResult] = [:]
@@ -595,11 +667,10 @@ final class BoxDodgeMode: GameMode {
                 }
             }
 
-            r.delta = grabbed * 3 - hit.reduce(0) { $0 + $1.penalty }
+            r.delta = Judge.dodgePoints(hit, outOf: 6) + grabbed * 2
+            r.clean = hit.isEmpty
             if hit.isEmpty {
-                r.clean = true
-                r.bonus = 5
-                r.note = grabbed > 0 ? "Star grabbed! Clean!" : "Clean!"
+                r.note = grabbed == Self.starsPerRound ? "Clean, with both stars!" : (grabbed > 0 ? "Star grabbed! Clean!" : "Clean!")
             } else {
                 r.note = grabbed > 0 ? "Star, but bonked!" : (hit.contains(.head) ? "Bonk on the head!" : "Bonked by a buddy!")
             }
@@ -616,14 +687,24 @@ final class BoxDodgeMode: GameMode {
 
     func banner(phase: RoundPhase) -> String {
         switch phase {
-        case .telegraph: return turns ? "Careful, they turn!" : (goodies.isEmpty ? "Watch them move..." : "Spot the stars...")
-        case .live: return goodies.isEmpty ? "DODGE!" : "DODGE & GRAB!"
+        case .telegraph: return turns ? "Careful, they turn!" : "Spot the stars..."
+        case .live: return "DODGE & GRAB!"
         case .frozen: return "SNAP!"
         }
     }
 }
 
 // MARK: - Statue Tag
+
+/// Statue Tag's watcher, one per world: a Kenney model (CC0) seen from behind while it's green (dance!) and from
+/// the front when it turns round (freeze!). Replaces the traffic light drawn in code.
+enum StatueWatcher: Int, CaseIterable {
+    case kid, cow, lion, penguin, alien
+
+    private var name: String { ["Kid", "Cow", "Lion", "Penguin", "Alien"][rawValue] }
+    var front: String { "Watcher\(name)" }
+    var back: String { "Watcher\(name)Back" }
+}
 
 final class StatueTagMode: GameMode {
     let kind = ModeKind.statueTag
@@ -636,15 +717,49 @@ final class StatueTagMode: GameMode {
     private var baseline: [Int: Pose] = [:]
     private var moved: [Int: [CGPoint]] = [:]
     private var maxMotion: [Int: CGFloat] = [:]
-    private let freezeLimit: CGFloat = 0.06
-    private let danceNeeded: CGFloat = 0.12
+    private var freezeLimit: CGFloat = 0.06
+    private var danceNeeded: CGFloat = 0.12
     private var tabletop = false
+    private var upper = false
+    private var aspect: CGFloat = 16.0 / 9.0
+    private var watcher = StatueWatcher.kid
+    /// Fake turns during green (from stage 5): when each one starts, in seconds into the green.
+    private var peeks: [Double] = []
+    /// From stage 7 the statues must also hold a pose: the pose, and its card.
+    private var statuePose: PoseTemplate?
+    private var card: [Joint: CGPoint] = [:]
+    private var lastPoseName: String?
 
     func startRound(_ ctx: RoundContext) {
-        telegraphDuration = Double.random(in: 3.0...5.0) + ctx.settings.tvDelay
-        liveDuration = min(4.0, 2.2 + Double(ctx.round) * 0.3)
-        grace = 0.5 + ctx.settings.tvDelay
+        let i = Double(ctx.level), r = Double(ctx.round)
+        watcher = StatueWatcher(rawValue: ctx.level / 2) ?? .kid
+        // Green gets less predictable stage by stage; red (the freeze) gets longer, round by round too.
+        let lo = max(1.6, 3.0 - 0.15 * i), hi = 5.0 + 0.1 * i
+        telegraphDuration = Double.random(in: lo...hi) + ctx.settings.tvDelay
+        liveDuration = min(5.0, 2.2 + 0.15 * i + 0.25 * r)
+        grace = max(0.3, 0.6 - 0.03 * i) + ctx.settings.tvDelay
+        freezeLimit = 0.065 - 0.0025 * CGFloat(i)
+        danceNeeded = 0.12 + 0.01 * CGFloat(i)
         tabletop = ctx.settings.tabletop
+        upper = ctx.upperBody
+        aspect = ctx.aspect
+        peeks = []
+        if ctx.level >= 4 {
+            let count = ctx.level >= 8 ? 2 : 1
+            let span = max(0.9, telegraphDuration - 1.6)
+            for k in 0..<count {
+                peeks.append(0.6 + span * (Double(k) + Double.random(in: 0.15...0.85)) / Double(count))
+            }
+        }
+        if ctx.level >= 6 {
+            let pose = PoseTemplate.pick(upperBody: upper, level: ctx.level >= 7 ? 6 : 2, avoid: lastPoseName)
+            statuePose = pose
+            lastPoseName = pose.name
+            card = PoseMatch.fit(pose.points)
+        } else {
+            statuePose = nil
+            card = [:]
+        }
         greenStart = [:]
         danced = [:]
         baseline = [:]
@@ -670,7 +785,7 @@ final class StatueTagMode: GameMode {
             guard let pose = p.pose else { continue }
             switch phase {
             case .telegraph:
-                // Green light: reward dancing (how far joints travel from where they started).
+                // Green: reward dancing (how far joints travel from where they started).
                 if let start = greenStart[p.id] {
                     danced[p.id] = max(danced[p.id] ?? 0, motion(pose, start).0)
                 } else {
@@ -693,8 +808,28 @@ final class StatueTagMode: GameMode {
         }
     }
 
+    /// How far the watcher has turned towards the players: 0 = its back (green), 1 = facing them (red).
+    private func facing(_ t: Double) -> Double {
+        let d = telegraphDuration
+        // The real turn: the last quarter second of green.
+        if t > d - 0.25 { return min(1, (t - (d - 0.25)) / 0.25) }
+        // A fake turn: halfway round and back again.
+        for p in peeks where t >= p && t < p + 0.8 {
+            return 0.45 * sin((t - p) / 0.8 * .pi)
+        }
+        return 0
+    }
+
     func items(phase: RoundPhase, progress: Double) -> [DrawItem] {
-        [.light(green: phase == .telegraph)]
+        let showCard = statuePose != nil
+        switch phase {
+        case .telegraph:
+            let t = progress * telegraphDuration
+            let label = statuePose.map { "Get ready: \($0.name)!" } ?? ""
+            return [.watcher(look: watcher.rawValue, facing: facing(t), card: showCard && t > telegraphDuration - 1.6 ? card : [:], label: label)]
+        case .live, .frozen:
+            return [.watcher(look: watcher.rawValue, facing: 1, card: card, label: statuePose.map { "Freeze as a \($0.name)!" } ?? "")]
+        }
     }
 
     func judge(poses: [Int: Pose], outlines: [Int: [CGPoint]], players: [Player], settings: GameSettings) -> [Int: RoundResult] {
@@ -702,18 +837,33 @@ final class StatueTagMode: GameMode {
         for p in players {
             var r = RoundResult()
             let didDance = (danced[p.id] ?? 0) >= danceNeeded
-            if baseline[p.id] == nil {
+            guard baseline[p.id] != nil else {
                 r.note = "Not seen"
-            } else if (maxMotion[p.id] ?? 0) > freezeLimit {
+                out[p.id] = r
+                continue
+            }
+            r.streakEligible = true
+            let wobbly = (maxMotion[p.id] ?? 0) > freezeLimit
+            // With a pose to hold (stage 7 on): 4 for the freeze and up to 3 for the pose.
+            var posePoints = 0
+            if let target = statuePose, let pose = poses[p.id],
+               let s = PoseMatch.similarity(target.points, PoseMatch.hu(pose, aspect: aspect), upper: upper) {
+                posePoints = s.score >= 0.8 ? 3 : (s.score >= 0.65 ? 2 : (s.score >= 0.5 ? 1 : 0))
+            }
+            let freezePoints = wobbly ? 0 : (statuePose == nil ? 7 : 4)
+            r.delta = freezePoints + posePoints + (didDance ? 3 : 0)
+            if wobbly {
                 r.hitPoints = moved[p.id] ?? []
                 if r.hitPoints.isEmpty, let pose = poses[p.id] { r.hitPoints = Array(pose.points.values) }
-                r.delta = didDance ? 1 : 0
                 r.note = "Wobbly!"
             } else {
-                r.delta = 3 + (didDance ? 1 : 0)
                 r.goodPoints = poses[p.id].map { Array($0.points.values) } ?? []
-                r.note = didDance ? "Great dance, perfect statue!" : "Perfect statue!"
-                r.clean = true
+                r.clean = statuePose == nil || posePoints >= 2
+                if statuePose != nil {
+                    r.note = posePoints >= 2 ? "Perfect statue pose!" : "Frozen, wrong pose!"
+                } else {
+                    r.note = didDance ? "Great dance, perfect statue!" : "Perfect statue!"
+                }
             }
             out[p.id] = r
         }
@@ -722,8 +872,8 @@ final class StatueTagMode: GameMode {
 
     func banner(phase: RoundPhase) -> String {
         switch phase {
-        case .telegraph: return tabletop ? "GREEN LIGHT! Wiggle!" : "GREEN LIGHT! Dance!"
-        case .live: return "FREEZE!"
+        case .telegraph: return tabletop ? "It's looking away! Wiggle!" : "It's looking away! Dance!"
+        case .live: return statuePose.map { "FREEZE! \($0.name)!" } ?? "FREEZE!"
         case .frozen: return "SNAP!"
         }
     }
@@ -732,8 +882,9 @@ final class StatueTagMode: GameMode {
 // MARK: - Funny Faces
 
 /// A face to copy. Checked from face landmarks at the snapshot, so it works best close up (tabletop).
+/// The last three are double faces, from stage 5.
 enum FaceGoal: Int, CaseIterable {
-    case bigO, sleepy, wink, tilt, peek, cheeky
+    case bigO, sleepy, wink, tilt, peek, cheeky, tiltO, sleepyTilt, peekO
 
     var title: String {
         switch self {
@@ -743,22 +894,72 @@ enum FaceGoal: Int, CaseIterable {
         case .tilt: return "Tilt your head!"
         case .peek: return "Look to the side!"
         case .cheeky: return "Wink + big O!"
+        case .tiltO: return "Tilt + big O!"
+        case .sleepyTilt: return "Sleepy + tilt!"
+        case .peekO: return "Look aside + big O!"
         }
     }
+
+    var isDouble: Bool { rawValue >= FaceGoal.cheeky.rawValue }
+
+    // What the prompt face shows.
+    var oMouth: Bool { [.bigO, .cheeky, .tiltO, .peekO].contains(self) }
+    var winks: Bool { self == .wink || self == .cheeky }
+    var sleeps: Bool { self == .sleepy || self == .sleepyTilt }
+    var tilts: Bool { self == .tilt || self == .tiltO || self == .sleepyTilt }
+    var peeks: Bool { self == .peek || self == .peekO }
+
+    private static func eyeShut(_ e: CGFloat) -> CGFloat { clamp((0.25 - e) / 0.08, 0, 1) }
+    private static func eyeOpen(_ e: CGFloat) -> CGFloat { clamp((e - 0.12) / 0.1, 0, 1) }
 
     func matches(_ f: VisionJobs.FaceReading) -> Bool {
         let mouthOpen = f.mouthOpen > 0.09
         let closedA = f.eyeA < 0.17, closedB = f.eyeB < 0.17
         let openA = f.eyeA > 0.22, openB = f.eyeB > 0.22
         let wink = (closedA && openB) || (closedB && openA)
+        let tilted = abs(f.roll) > 0.26, sideways = abs(f.yaw) > 0.3
         switch self {
         case .bigO: return mouthOpen
         case .sleepy: return closedA && closedB
         case .wink: return wink
-        case .tilt: return abs(f.roll) > 0.26
-        case .peek: return abs(f.yaw) > 0.3
+        case .tilt: return tilted
+        case .peek: return sideways
         case .cheeky: return wink && mouthOpen
+        case .tiltO: return tilted && mouthOpen
+        case .sleepyTilt: return closedA && closedB && tilted
+        case .peekO: return sideways && mouthOpen
         }
+    }
+
+    /// 0...1: how close the face is, for partial points.
+    func closeness(_ f: VisionJobs.FaceReading) -> CGFloat {
+        let o = clamp(f.mouthOpen / 0.09, 0, 1)
+        let sleepy = (Self.eyeShut(f.eyeA) + Self.eyeShut(f.eyeB)) / 2
+        let wink = max(Self.eyeShut(f.eyeA) * Self.eyeOpen(f.eyeB), Self.eyeShut(f.eyeB) * Self.eyeOpen(f.eyeA))
+        let tilt = clamp(abs(f.roll) / 0.26, 0, 1), side = clamp(abs(f.yaw) / 0.3, 0, 1)
+        switch self {
+        case .bigO: return o
+        case .sleepy: return sleepy
+        case .wink: return wink
+        case .tilt: return tilt
+        case .peek: return side
+        case .cheeky: return min(wink, o)
+        case .tiltO: return min(tilt, o)
+        case .sleepyTilt: return min(sleepy, tilt)
+        case .peekO: return min(side, o)
+        }
+    }
+
+    /// Faces a stage can ask for: the easy ones first, then winks and looking aside, then doubles.
+    static func pool(level: Int) -> [FaceGoal] {
+        var p: [FaceGoal] = [.bigO, .sleepy, .tilt]
+        if level >= 1 { p.append(.peek) }
+        if level >= 2 { p.append(.wink) }
+        return p
+    }
+
+    static func doubles(level: Int) -> [FaceGoal] {
+        level >= 6 ? [.cheeky, .tiltO, .sleepyTilt, .peekO] : [.cheeky, .tiltO]
     }
 }
 
@@ -773,12 +974,15 @@ final class FunnyFacesMode: GameMode {
     var needsFaces: Bool { true }
 
     func startRound(_ ctx: RoundContext) {
-        // Easy faces first; the combo face only from round 4.
-        let pool = FaceGoal.allCases.filter { $0 != lastGoal && ($0 != .cheeky || ctx.round >= 3) }
+        let i = ctx.level, r = ctx.round
+        // Double faces from stage 5: some rounds at first, nearly every round from stage 8.
+        let doubleChance: Double = i >= 7 ? 0.8 : (i >= 5 ? 0.55 : (i >= 4 ? 0.4 : 0))
+        let useDouble = Double.random(in: 0..<1) < doubleChance && r > 0
+        let pool = (useDouble ? FaceGoal.doubles(level: i) : FaceGoal.pool(level: i)).filter { $0 != lastGoal }
         goal = pool.randomElement() ?? .bigO
         lastGoal = goal
-        telegraphDuration = 2.6 + ctx.settings.tvDelay
-        liveDuration = max(1.4, 2.2 - Double(ctx.round) * 0.1)
+        telegraphDuration = max(1.8, 2.8 - 0.08 * Double(i)) + ctx.settings.tvDelay
+        liveDuration = max(1.3, 2.4 - 0.1 * Double(i) - 0.05 * Double(r)) + (goal.isDouble ? 0.4 : 0)
         faces = [:]
     }
 
@@ -797,16 +1001,17 @@ final class FunnyFacesMode: GameMode {
                 out[p.id] = r
                 continue
             }
+            r.streakEligible = true
             if goal.matches(f) {
-                r.delta = 5
+                r.delta = 10
                 r.clean = true
-                r.streakEligible = true
                 r.goodPoints = [f.center]
                 r.note = ["Nailed it!", "So silly!", "Perfect copy!"].randomElement()!
             } else {
-                r.delta = 1
-                r.streakEligible = true
-                r.note = "Nice try!"
+                // Close counts a little: up to 5.
+                let close = goal.closeness(f)
+                r.delta = min(5, Int((close * 6).rounded(.down)))
+                r.note = r.delta >= 3 ? "Almost!" : "Nice try!"
             }
             out[p.id] = r
         }
@@ -815,7 +1020,7 @@ final class FunnyFacesMode: GameMode {
 
     func banner(phase: RoundPhase) -> String {
         switch phase {
-        case .telegraph: return "Get ready..."
+        case .telegraph: return goal.isDouble ? "Double face! Get ready..." : "Get ready..."
         case .live: return "MAKE THE FACE!"
         case .frozen: return "SNAP!"
         }

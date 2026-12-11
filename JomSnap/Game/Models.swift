@@ -172,8 +172,8 @@ struct Player: Identifiable {
     var score = 0
     var lastDelta = 0
     var lives = 3
+    /// Clean rounds in a row; the third adds GameEngine.fireBonus.
     var cleanStreak = 0
-    var doubleBonusNext = false
     var isReady = false
     var pose: Pose?
     var lastSeen: Double = 0
@@ -305,33 +305,50 @@ struct Seg {
 }
 
 enum DrawItem {
+    // Positions are normalized to the camera image; sizes (r, radius, size) are in camera-height units.
     case box(CGRect, solid: Bool, alpha: Double, look: BoxLook)
     case goodie(center: CGPoint, radius: CGFloat, solid: Bool, collected: Bool)
-    case light(green: Bool)
     case facePrompt(Int, live: Bool)
-    // Positions are normalized to the camera image; sizes (r, radius) are in camera-height units.
-    /// Hole in the Wall: a brick wall with body-shaped holes. `approach` 0...1 grows the wall toward the players.
-    case wall(holes: [[Seg]], approach: Double, solid: Bool)
-    /// Laser Grid: one beam.
-    case laser(Seg, solid: Bool)
-    /// Paint Splat: a falling paint blob for team 0 or 1.
+    /// Statue Tag: the watcher (0...4, one per world), how far it has turned to face the players (0 = its back,
+    /// 1 = facing them), and from stage 7 the pose to freeze in.
+    case watcher(look: Int, facing: Double, card: [Joint: CGPoint], label: String)
+    /// Hole in the Wall: a wall with body-shaped holes. `approach` 0...1 grows the wall toward the players;
+    /// `look` is the world (brick, wood, ice, stone, metal).
+    case wall(holes: [[Seg]], approach: Double, solid: Bool, look: Int)
+    /// Laser Grid: one beam; `hue` is the world's laser color. Not solid = a warning (or a blinking beam that's off).
+    case laser(Seg, solid: Bool, hue: Int)
+    /// Paint Splat: a falling paint ball for team 0 or 1, or -1 for black ink.
     case blob(center: CGPoint, radius: CGFloat, team: Int, popped: Bool, ghost: Bool)
-    /// Hot Potato: the bomb and how much of its fuse is left (1 = full).
-    case bomb(center: CGPoint, radius: CGFloat, fuse: Double, landed: Bool)
-    /// Mirror Me: the pose to copy, as joint points inside a unit square.
+    /// Paint Splat: the color a player pops, over their head.
+    case badge(center: CGPoint, radius: CGFloat, team: Int)
+    /// Hot Potato: the hot item (a HotItem) and how much of its fuse is left (1 = full).
+    case bomb(center: CGPoint, radius: CGFloat, fuse: Double, landed: Bool, look: Int)
+    /// Mirror Me: the pose to copy, as joint points inside a unit square (empty = hidden, copy from memory).
     case mirrorTarget(points: [Joint: CGPoint], color: Int, live: Bool, label: String)
-    /// Team Shape: dots to cover; `covered` is filled in after judging.
-    case shapeTarget(dots: [CGPoint], covered: [Bool], radius: CGFloat, solid: Bool, label: String)
-    /// Rhythm Dodge and Boss Battle: a zone that slams down (`warn` = still a warning).
-    case slam(CGRect, warn: Bool, alpha: Double, hue: Int)
+    /// Team Shape: tokens to cover; `covered` is filled in after judging. `token` is the picture.
+    case shapeTarget(dots: [CGPoint], covered: [Bool], radius: CGFloat, solid: Bool, label: String, token: String)
+    /// Rhythm Dodge and Boss Battle: a zone that slams down (`warn` = still a warning). Rhythm Dodge drops a
+    /// stack of `crate` pictures; Boss Battle's slams (no crate) are the boss's energy blasts.
+    case slam(CGRect, warn: Bool, alpha: Double, crate: String?)
     /// Rhythm Dodge: beat counter and combo.
     case beatMeter(beat: Int, total: Int, combo: Int)
-    /// Boss Battle: the boss and its health (0...1).
-    case boss(center: CGPoint, size: CGFloat, hp: Double, level: Int, hurt: Bool)
-    /// Boss Battle: a glowing weak point to punch.
+    /// Boss Battle: the boss, its health (0...1) and which boss of the match it is.
+    case boss(center: CGPoint, size: CGFloat, hp: Double, level: Int, hurt: Bool, sprite: String)
+    /// Boss Battle: a target to punch.
     case weakPoint(center: CGPoint, radius: CGFloat, hit: Bool, solid: Bool)
     /// Rubber Band Jump: the band at height y, the knot sweeping along it, and whether to jump (low) or duck (high).
-    case band(y: CGFloat, knotX: CGFloat, low: Bool, solid: Bool)
+    case band(y: CGFloat, knotX: CGFloat, low: Bool, solid: Bool, look: Int)
+    /// A picture from the asset catalog (a rendered Kenney model), `size` wide and tall, turned by `angle` degrees.
+    case sprite(name: String, center: CGPoint, size: CGFloat, alpha: Double, angle: Double)
+    /// Points or a word popping up ("+2", "SAVE!"): green when good, red when not. `size` is the text height.
+    case popText(center: CGPoint, text: String, good: Bool, size: CGFloat)
+    /// Super Save: where a ball will land, in the keeper's color.
+    case target(center: CGPoint, radius: CGFloat, color: Int, solid: Bool)
+    /// Pop-Up Pals: a pal in its hole. `rise` 0...1 is how far it is out; state 0 = up, 1 = bopped, 2 = bopped a spiky one.
+    case pal(center: CGPoint, radius: CGFloat, sprite: String, rise: Double, state: Int)
+    /// Rocket Pump: a player's rocket and fuel gauge (0...1, the green zone zoneLo...zoneHi). State at the snapshot:
+    /// 0 on the pad, 1 lifting off, 2 overfilled and wobbling.
+    case rocket(center: CGPoint, size: CGFloat, fuel: Double, zoneLo: Double, zoneHi: Double, color: Int, gauge: Bool, state: Int, sprite: String)
 }
 
 // MARK: - Round results and snapshots

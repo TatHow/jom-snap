@@ -191,7 +191,9 @@ struct StagingOverlay: View {
     @Environment(\.portraitLayout) private var portrait
 
     private var tiles: [MenuTile] { MenuPages.tiles(engine.menuPage, portrait: portrait) }
-    private var stages: [BoxStage] { engine.menuRange.compactMap { BoxStage.allCases.indices.contains($0) ? BoxStage.allCases[$0] : nil } }
+    private var stages: [GameStage] { engine.menuRange.compactMap { $0 < GameStage.count ? GameStage(kind: engine.stagesFor, index: $0) : nil } }
+    /// Tiles are two rows deep now (Kelvin, 2026-12-11: "Put more game tiles per screen"), so their contents are smaller.
+    private var tileScale: CGFloat { scale * MenuLayout.tileScale(portrait: portrait) }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -202,7 +204,7 @@ struct StagingOverlay: View {
                 ForEach(Array(stages.enumerated()), id: \.element) { i, stage in
                     let r = MenuLayout.rect(i, count: stages.count, portrait: portrait)
                     let hovered = engine.menuHover == i
-                    StageTile(stage: stage, earned: engine.stageStars[stage.rawValue] ?? 0, scale: scale * 0.8, hovered: hovered,
+                    StageTile(stage: stage, earned: engine.stars(stage), scale: tileScale * 1.5, hovered: hovered,
                               progress: hovered ? engine.menuHoverProgress : 0, time: engine.clock)
                         .frame(width: r.width * size.width, height: r.height * size.height)
                         .position(x: r.midX * size.width, y: r.midY * size.height)
@@ -212,7 +214,7 @@ struct StagingOverlay: View {
                 ForEach(Array(tiles.enumerated()), id: \.element) { i, tile in
                     let r = MenuLayout.rect(i, count: tiles.count, portrait: portrait)
                     let hovered = engine.menuHover == i
-                    MenuTileView(tile: tile, scale: scale * (portrait ? 0.62 : 0.56), hovered: hovered,
+                    MenuTileView(tile: tile, scale: tileScale, compact: true, hovered: hovered,
                                  progress: hovered ? engine.menuHoverProgress : 0, time: engine.clock)
                         .frame(width: r.width * size.width, height: r.height * size.height)
                         .position(x: r.midX * size.width, y: r.midY * size.height)
@@ -247,7 +249,10 @@ struct StagingOverlay: View {
     }
 
     private var headerText: String {
-        if engine.showingStages { return "Dodge & Grab: pick a stage" }
+        if engine.showingStages {
+            let pages = MenuPages.pageCount(engine.menuTotal, portrait: portrait)
+            return "\(engine.stagesFor.title): pick a stage" + (pages > 1 ? " · \(engine.menuPage + 1)/\(pages)" : "")
+        }
         let pages = MenuPages.pageCount(engine.menuTotal, portrait: portrait)
         return "Pick a game · \(engine.menuPage + 1)/\(pages)"
     }
@@ -293,7 +298,22 @@ struct StagingOverlay: View {
     }
 
     private var hintCard: some View {
-        HintCard(text: engine.hint, crown: engine.mainPlayer != nil, scale: scale)
+        HintCard(text: hoverHint ?? engine.hint, crown: engine.mainPlayer != nil, scale: scale)
+    }
+
+    /// The tiles are small, so the hovered game's how-to (or the stage's twist) shows in the hint card instead.
+    private var hoverHint: String? {
+        guard let i = engine.menuHover else { return nil }
+        if engine.showingStages {
+            guard i < stages.count else { return nil }
+            let st = stages[i]
+            return "Stage \(st.number): \(st.title) · \(st.twist)"
+        }
+        guard i < tiles.count else { return nil }
+        switch tiles[i] {
+        case let .mode(k): return "\(k.title): \(k.howTo)"
+        case .party: return "Party Mode: 3 random games, one big scoreboard!"
+        }
     }
 }
 
@@ -514,6 +534,7 @@ struct TeamStrip: View {
 struct MenuTileView: View {
     let tile: MenuTile
     let scale: CGFloat
+    var compact = false
     let hovered: Bool
     let progress: Double
     let time: Double
@@ -521,12 +542,11 @@ struct MenuTileView: View {
     var body: some View {
         switch tile {
         case let .mode(k):
-            PickerTileView(title: k.title, subtitle: k.howTo, art: k.art, colors: k.colors,
-                           isNew: ![.boxDodge, .statueTag, .funnyFaces].contains(k),
+            PickerTileView(title: k.title, subtitle: k.howTo, art: k.art, colors: k.colors, isNew: k.isNew, compact: compact,
                            scale: scale, hovered: hovered, progress: progress, time: time)
         case .party:
             PickerTileView(title: "Party Mode", subtitle: "3 random games, one big scoreboard!", art: "TileParty",
-                           colors: [Theme.sun, Theme.coral], scale: scale, hovered: hovered, progress: progress, time: time)
+                           colors: [Theme.sun, Theme.coral], compact: compact, scale: scale, hovered: hovered, progress: progress, time: time)
         }
     }
 }
@@ -539,6 +559,8 @@ struct PickerTileView: View {
     let art: String
     let colors: [Color]
     var isNew = false
+    /// Small tiles (the two-row game picker): no subtitle, which shows in the hint card instead.
+    var compact = false
     let scale: CGFloat
     let hovered: Bool
     let progress: Double
@@ -569,7 +591,7 @@ struct PickerTileView: View {
                 .minimumScaleFactor(0.85)
                 .outlined(Theme.navy, width: 3 * scale)
                 .padding(.horizontal, 12 * scale)
-            if hovered {
+            if hovered && !compact {
                 Text(subtitle)
                     .font(Theme.font(20 * scale, .bold))
                     .foregroundStyle(.white)
@@ -580,7 +602,7 @@ struct PickerTileView: View {
                     .padding(.horizontal, 20 * scale)
             }
             if hovered {
-                ChunkyBar(value: progress, width: 220 * scale, height: 22 * scale)
+                ChunkyBar(value: progress, width: (compact ? 170 : 220) * scale, height: 22 * scale)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1112,8 +1134,9 @@ struct ModeIntroCard: View {
                     }
                     Text(kind.title).font(Theme.font(48 * scale, .black)).foregroundStyle(Theme.navy)
                         .lineLimit(1).minimumScaleFactor(0.6)
-                    if kind == .boxDodge && !engine.isParty {
+                    if engine.stage.kind == kind {
                         Text("Stage \(engine.stage.number): \(engine.stage.title)").font(Theme.font(22 * scale, .heavy)).foregroundStyle(Theme.navy.opacity(0.7))
+                        Text(engine.stage.twist).font(Theme.font(20 * scale, .black)).foregroundStyle(Theme.coral)
                     }
                 }
             }

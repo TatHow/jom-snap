@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// Draws every on-screen shape (box characters, bubbles) for the camera world. Used live and in snapshots.
+/// Draws every on-screen shape for the camera world. Used live and in snapshots. Characters and props are
+/// Kenney models (CC0) rendered to PNG (see tools/art/README.md), not shapes drawn in code (Kelvin, 2026-12-11).
 struct ShapesLayer: View {
     let items: [DrawItem]
     let size: CGSize
@@ -9,28 +10,45 @@ struct ShapesLayer: View {
     var frozen = false
 
     private var portrait: Bool { size.height > size.width }
+    private func pt(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x * size.width, y: p.y * size.height) }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
             ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                 switch item {
                 case let .box(r, solid, alpha, look):
-                    BoxCharacter(look: look, solid: solid, time: time, frozen: frozen)
+                    BuddySprite(look: look, solid: solid, time: frozen ? 0 : time)
                         .opacity(alpha)
                         .frame(width: r.width * size.width, height: r.height * size.height)
                         .position(x: r.midX * size.width, y: r.midY * size.height)
                 case let .goodie(center, radius, solid, collected):
-                    StarGoodie(solid: solid, collected: collected, time: time)
+                    StarGoodie(solid: solid, collected: collected, time: frozen ? 0 : time)
                         .frame(width: radius * size.height * 2, height: radius * size.height * 2)
-                        .position(x: center.x * size.width, y: center.y * size.height)
-                case let .light(green):
-                    TrafficLight(green: green, scale: scale, time: time)
-                        .position(x: size.width / 2, y: size.height * 0.32)
+                        .position(pt(center))
+                case let .watcher(look, facing, card, label):
+                    WatcherView(look: look, facing: facing, card: card, label: label, scale: scale, time: frozen ? 0 : time)
+                        .frame(width: size.width, height: size.height)
                 case let .facePrompt(raw, live):
                     FacePromptCard(goal: FaceGoal(rawValue: raw) ?? .bigO, scale: scale * (live ? 0.7 : 1.15), time: time)
                         .position(x: live ? (portrait ? size.width / 2 : size.width * 0.86) : size.width / 2,
                                   y: live ? size.height * (portrait ? 0.2 : 0.3) : size.height * 0.45)
                         .animation(.spring(response: 0.5, dampingFraction: 0.7), value: live)
+                case let .sprite(name, center, side, alpha, angle):
+                    Image(name)
+                        .resizable()
+                        .interpolation(.high)
+                        .scaledToFit()
+                        .frame(width: side * size.height, height: side * size.height)
+                        .rotationEffect(.degrees(angle))
+                        .opacity(alpha)
+                        .position(pt(center))
+                case let .popText(center, text, good, h):
+                    Text(text)
+                        .font(Theme.font(max(14, h * size.height * 0.5), .black))
+                        .foregroundStyle(good ? Theme.mint : Theme.coral)
+                        .outlined(.white, width: 2.5 * scale)
+                        .fixedSize()
+                        .position(pt(center))
                 default:
                     ModeShape(item: item, size: size, scale: scale, time: time, frozen: frozen)
                 }
@@ -41,292 +59,39 @@ struct ShapesLayer: View {
     }
 }
 
-/// A box with a personality: wobbly jellies, fruit, presents and robots, each with a face.
-struct BoxCharacter: View {
+/// A box buddy (Dodge & Grab): a rendered Kenney character filling its box, bobbing a little. While it's a
+/// warning it's see-through, with a dashed outline showing where it will be.
+struct BuddySprite: View {
     let look: BoxLook
     let solid: Bool
     let time: Double
-    var frozen = false
-
-    private var v: Int { look.variant }
 
     var body: some View {
         GeometryReader { g in
             let w = g.size.width, h = g.size.height, m = min(w, h)
             ZStack {
-                if solid {
-                    bodyShape(w: w, h: h, m: m)
-                    face(m: m)
-                        .offset(y: faceOffset(h: h))
-                } else {
-                    // Warning ghost: a dashed outline with a peeking face.
-                    RoundedRectangle(cornerRadius: m * 0.25)
-                        .fill(Color.white.opacity(0.18))
-                        .overlay(RoundedRectangle(cornerRadius: m * 0.25)
-                            .stroke(Color.white, style: StrokeStyle(lineWidth: max(2, m * 0.05), dash: [m * 0.14, m * 0.1])))
-                    face(m: m).opacity(0.8)
+                if !solid {
+                    RoundedRectangle(cornerRadius: m * 0.22)
+                        .fill(Color.white.opacity(0.16))
+                        .overlay(RoundedRectangle(cornerRadius: m * 0.22)
+                            .stroke(Color.white, style: StrokeStyle(lineWidth: max(2, m * 0.04), dash: [m * 0.12, m * 0.09])))
                 }
+                Image(look.sprite)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFit()
+                    .frame(width: w * 0.96, height: h * 0.96)
+                    .opacity(solid ? 1 : 0.55)
+                    .shadow(color: Theme.navy.opacity(solid ? 0.35 : 0), radius: 0, x: 0, y: m * 0.04)
+                    .rotationEffect(.degrees(solid ? 4 * sin(time * 3 + Double(look.variant)) : 0))
+                    .offset(y: solid ? CGFloat(sin(time * 5 + Double(look.variant) * 1.3)) * m * 0.03 : 0)
             }
             .frame(width: w, height: h)
-            .scaleEffect(x: squash, y: 2 - squash)
-        }
-    }
-
-    private var squash: CGFloat {
-        guard solid, !frozen, look.theme == .jelly else { return 1 }
-        return 1 + 0.06 * CGFloat(sin(time * 7 + Double(v)))
-    }
-
-    private func faceOffset(h: CGFloat) -> CGFloat {
-        switch look.theme {
-        case .gift: return h * 0.12
-        case .robot: return -h * 0.02
-        default: return 0
-        }
-    }
-
-    // MARK: Bodies
-
-    @ViewBuilder private func bodyShape(w: CGFloat, h: CGFloat, m: CGFloat) -> some View {
-        switch look.theme {
-        case .jelly:
-            let palette: [Color] = [Color(red: 1, green: 0.45, blue: 0.7), Color(red: 0.35, green: 0.85, blue: 0.6),
-                                    Color(red: 1, green: 0.8, blue: 0.2), Color(red: 0.45, green: 0.6, blue: 1)]
-            let c = palette[v % palette.count]
-            RoundedRectangle(cornerRadius: m * 0.32)
-                .fill(LinearGradient(colors: [c.opacity(0.75), c], startPoint: .top, endPoint: .bottom))
-                .overlay(
-                    Ellipse().fill(Color.white.opacity(0.55))
-                        .frame(width: w * 0.35, height: h * 0.16)
-                        .offset(x: -w * 0.18, y: -h * 0.3)
-                )
-                .overlay(RoundedRectangle(cornerRadius: m * 0.32).stroke(Color.white, lineWidth: m * 0.05))
-                .shadow(color: c.opacity(0.7), radius: m * 0.1)
-
-        case .fruit:
-            fruitBody(w: w, h: h, m: m)
-
-        case .gift:
-            let palette: [Color] = [Color(red: 1, green: 0.3, blue: 0.35), Color(red: 0.3, green: 0.55, blue: 1),
-                                    Color(red: 0.65, green: 0.35, blue: 0.95), Color(red: 0.2, green: 0.75, blue: 0.45)]
-            let c = palette[v % palette.count]
-            ZStack {
-                RoundedRectangle(cornerRadius: m * 0.12).fill(c)
-                Rectangle().fill(Theme.sun).frame(width: w * 0.18)
-                Rectangle().fill(Theme.sun).frame(height: h * 0.14).offset(y: -h * 0.18)
-                // Bow
-                HStack(spacing: 0) {
-                    Ellipse().fill(Theme.sun).frame(width: w * 0.32, height: h * 0.22).rotationEffect(.degrees(-20))
-                    Ellipse().fill(Theme.sun).frame(width: w * 0.32, height: h * 0.22).rotationEffect(.degrees(20))
-                }
-                .offset(y: -h * 0.52)
-                RoundedRectangle(cornerRadius: m * 0.12).stroke(Color.white, lineWidth: m * 0.05)
-            }
-            .shadow(color: Theme.navy.opacity(0.35), radius: 0, x: 0, y: m * 0.06)
-
-        case .robot:
-            let blink = Int(time * 3 + Double(v)) % 2 == 0
-            ZStack {
-                RoundedRectangle(cornerRadius: m * 0.16)
-                    .fill(LinearGradient(colors: [Color(red: 0.78, green: 0.85, blue: 0.95), Color(red: 0.45, green: 0.55, blue: 0.72)],
-                                         startPoint: .top, endPoint: .bottom))
-                // Antenna
-                VStack(spacing: 0) {
-                    Circle().fill(blink ? Color.red : Theme.sun).frame(width: m * 0.16, height: m * 0.16)
-                    Rectangle().fill(Color.gray).frame(width: m * 0.04, height: h * 0.14)
-                }
-                .offset(y: -h * 0.58)
-                // Bolts
-                ForEach(0..<4, id: \.self) { i in
-                    Circle().fill(Color.gray.opacity(0.8)).frame(width: m * 0.07, height: m * 0.07)
-                        .offset(x: (i % 2 == 0 ? -1 : 1) * w * 0.36, y: (i < 2 ? -1 : 1) * h * 0.38)
-                }
-                RoundedRectangle(cornerRadius: m * 0.16).stroke(Color.white, lineWidth: m * 0.05)
-            }
-            .shadow(color: Color.cyan.opacity(0.6), radius: m * 0.1)
-
-        case .monster:
-            let palette: [Color] = [Color(red: 0.61, green: 0.35, blue: 1), Color(red: 0.24, green: 0.84, blue: 0.55),
-                                    Color(red: 1, green: 0.45, blue: 0.3), Color(red: 0.3, green: 0.6, blue: 1)]
-            let c = palette[v % palette.count]
-            ZStack {
-                // Horns
-                HStack(spacing: w * 0.36) {
-                    Horn().fill(Color(red: 1, green: 0.92, blue: 0.66)).frame(width: w * 0.2, height: h * 0.26)
-                    Horn().fill(Color(red: 1, green: 0.92, blue: 0.66)).frame(width: w * 0.2, height: h * 0.26).scaleEffect(x: -1)
-                }
-                .offset(y: -h * 0.56)
-                RoundedRectangle(cornerRadius: m * 0.28).fill(c)
-                // Fangs
-                HStack(spacing: w * 0.08) {
-                    Triangle().fill(Color.white).frame(width: w * 0.1, height: h * 0.1).rotationEffect(.degrees(180))
-                    Triangle().fill(Color.white).frame(width: w * 0.1, height: h * 0.1).rotationEffect(.degrees(180))
-                }
-                .offset(y: h * 0.3)
-                RoundedRectangle(cornerRadius: m * 0.28).stroke(Color.white, lineWidth: m * 0.05)
-            }
-            .shadow(color: c.opacity(0.7), radius: m * 0.1)
-        }
-    }
-
-    @ViewBuilder private func fruitBody(w: CGFloat, h: CGFloat, m: CGFloat) -> some View {
-        switch v % 3 {
-        case 0: // Durian
-            ZStack {
-                RoundedRectangle(cornerRadius: m * 0.3).fill(Color(red: 0.55, green: 0.65, blue: 0.15))
-                DurianSpikes().fill(Color(red: 0.35, green: 0.42, blue: 0.08)).clipShape(RoundedRectangle(cornerRadius: m * 0.3))
-                Capsule().fill(Color(red: 0.45, green: 0.3, blue: 0.1)).frame(width: m * 0.08, height: h * 0.2).offset(y: -h * 0.55)
-                RoundedRectangle(cornerRadius: m * 0.3).stroke(Color(red: 0.95, green: 0.85, blue: 0.3), lineWidth: m * 0.05)
-            }
-        case 1: // Watermelon
-            ZStack {
-                RoundedRectangle(cornerRadius: m * 0.35).fill(Color(red: 0.2, green: 0.65, blue: 0.25))
-                HStack(spacing: w * 0.12) {
-                    ForEach(0..<3, id: \.self) { _ in
-                        Capsule().fill(Color(red: 0.08, green: 0.4, blue: 0.12)).frame(width: w * 0.08)
-                    }
-                }
-                .padding(.vertical, h * 0.06)
-                RoundedRectangle(cornerRadius: m * 0.35).stroke(Color.white, lineWidth: m * 0.05)
-            }
-        default: // Pineapple
-            ZStack {
-                RoundedRectangle(cornerRadius: m * 0.3).fill(Color(red: 1, green: 0.72, blue: 0.15))
-                PineapplePattern().stroke(Color(red: 0.8, green: 0.45, blue: 0.05), lineWidth: m * 0.025)
-                    .clipShape(RoundedRectangle(cornerRadius: m * 0.3))
-                HStack(spacing: -m * 0.05) {
-                    ForEach(0..<3, id: \.self) { i in
-                        Leaf().fill(Color(red: 0.2, green: 0.7, blue: 0.3))
-                            .frame(width: w * 0.2, height: h * (i == 1 ? 0.36 : 0.26))
-                    }
-                }
-                .offset(y: -h * 0.6)
-                RoundedRectangle(cornerRadius: m * 0.3).stroke(Color.white, lineWidth: m * 0.05)
-            }
-        }
-    }
-
-    // MARK: Face
-
-    private func face(m: CGFloat) -> some View {
-        let blinking = !frozen && (time + Double(v) * 0.7).truncatingRemainder(dividingBy: 3.2) < 0.15
-        let look = frozen ? 0 : CGFloat(sin(time * 1.5 + Double(v))) * m * 0.035
-        let eye = m * 0.22
-        return VStack(spacing: m * 0.06) {
-            HStack(spacing: m * 0.12) {
-                ForEach(0..<2, id: \.self) { _ in
-                    ZStack {
-                        Circle().fill(Color.white)
-                        Circle().fill(Theme.navy).frame(width: eye * 0.5, height: eye * 0.5).offset(x: look)
-                    }
-                    .frame(width: eye, height: eye)
-                    .scaleEffect(y: blinking ? 0.1 : 1)
-                }
-            }
-            if frozen {
-                // Surprised "O" mouth at the snapshot.
-                Ellipse().fill(Theme.navy).frame(width: m * 0.16, height: m * 0.2)
-            } else {
-                Smile().stroke(Theme.navy, style: StrokeStyle(lineWidth: m * 0.05, lineCap: .round))
-                    .frame(width: m * 0.3, height: m * 0.12)
-            }
         }
     }
 }
 
-struct Smile: Shape {
-    func path(in r: CGRect) -> Path {
-        var p = Path()
-        p.move(to: CGPoint(x: r.minX, y: r.minY))
-        p.addQuadCurve(to: CGPoint(x: r.maxX, y: r.minY), control: CGPoint(x: r.midX, y: r.maxY * 1.6))
-        return p
-    }
-}
-
-struct Leaf: Shape {
-    func path(in r: CGRect) -> Path {
-        var p = Path()
-        p.move(to: CGPoint(x: r.midX, y: r.minY))
-        p.addQuadCurve(to: CGPoint(x: r.midX, y: r.maxY), control: CGPoint(x: r.maxX, y: r.midY))
-        p.addQuadCurve(to: CGPoint(x: r.midX, y: r.minY), control: CGPoint(x: r.minX, y: r.midY))
-        return p
-    }
-}
-
-struct PineapplePattern: Shape {
-    func path(in r: CGRect) -> Path {
-        var p = Path()
-        let step = max(8, r.width / 4)
-        var x = r.minX - r.height
-        while x < r.maxX + r.height {
-            p.move(to: CGPoint(x: x, y: r.minY)); p.addLine(to: CGPoint(x: x + r.height, y: r.maxY))
-            p.move(to: CGPoint(x: x + r.height, y: r.minY)); p.addLine(to: CGPoint(x: x, y: r.maxY))
-            x += step
-        }
-        return p
-    }
-}
-
-struct DurianSpikes: Shape {
-    func path(in r: CGRect) -> Path {
-        var p = Path()
-        let step = max(10, min(r.width, r.height) / 4)
-        var y = r.minY + step / 2
-        var row = 0
-        while y < r.maxY {
-            var x = r.minX + (row % 2 == 0 ? step / 2 : step)
-            while x < r.maxX {
-                p.move(to: CGPoint(x: x, y: y - step * 0.3))
-                p.addLine(to: CGPoint(x: x + step * 0.25, y: y + step * 0.22))
-                p.addLine(to: CGPoint(x: x - step * 0.25, y: y + step * 0.22))
-                p.closeSubpath()
-                x += step
-            }
-            y += step
-            row += 1
-        }
-        return p
-    }
-}
-
-struct Horn: Shape {
-    func path(in r: CGRect) -> Path {
-        var p = Path()
-        p.move(to: CGPoint(x: r.minX, y: r.maxY))
-        p.addQuadCurve(to: CGPoint(x: r.minX + r.width * 0.2, y: r.minY), control: CGPoint(x: r.minX - r.width * 0.2, y: r.midY))
-        p.addQuadCurve(to: CGPoint(x: r.maxX, y: r.maxY), control: CGPoint(x: r.midX, y: r.midY))
-        p.closeSubpath()
-        return p
-    }
-}
-
-struct Triangle: Shape {
-    func path(in r: CGRect) -> Path {
-        var p = Path()
-        p.move(to: CGPoint(x: r.midX, y: r.minY))
-        p.addLine(to: CGPoint(x: r.maxX, y: r.maxY))
-        p.addLine(to: CGPoint(x: r.minX, y: r.maxY))
-        p.closeSubpath()
-        return p
-    }
-}
-
-struct StarShape: Shape {
-    func path(in r: CGRect) -> Path {
-        var p = Path()
-        let c = CGPoint(x: r.midX, y: r.midY), R = min(r.width, r.height) / 2
-        for i in 0..<10 {
-            let a = -Double.pi / 2 + Double(i) * Double.pi / 5
-            let rr = i % 2 == 0 ? R : R * 0.46
-            let pt = CGPoint(x: c.x + rr * CGFloat(cos(a)), y: c.y + rr * CGFloat(sin(a)))
-            if i == 0 { p.move(to: pt) } else { p.addLine(to: pt) }
-        }
-        p.closeSubpath()
-        return p
-    }
-}
-
-/// A golden star to grab. Dashed while it's a warning; bursts when collected.
+/// A golden star to grab (a Kenney Platformer star). See-through while it's a warning; shows its points when grabbed.
 struct StarGoodie: View {
     let solid: Bool
     let collected: Bool
@@ -336,26 +101,19 @@ struct StarGoodie: View {
         GeometryReader { g in
             let s = min(g.size.width, g.size.height)
             ZStack {
-                if solid {
-                    Circle().fill(Color(red: 1, green: 0.9, blue: 0.35).opacity(collected ? 0.7 : 0.35))
-                        .scaleEffect(collected ? 1.9 : 1.35)
-                    StarShape()
-                        .fill(LinearGradient(colors: [Color(red: 1, green: 0.94, blue: 0.48), Color(red: 1, green: 0.7, blue: 0)],
-                                             startPoint: .top, endPoint: .bottom))
-                        .overlay(StarShape().stroke(Color.white, style: StrokeStyle(lineWidth: s * 0.07, lineJoin: .round)))
-                        .rotationEffect(.degrees(sin(time * 3) * 8))
-                    Image(systemName: "sparkle")
-                        .font(.system(size: s * 0.35, weight: .black))
-                        .foregroundStyle(.white)
-                        .offset(x: s * 0.45, y: -s * 0.5)
-                        .opacity(0.6 + 0.4 * sin(time * 5))
-                    if collected {
-                        Text("+3").font(Theme.font(s * 0.45, .black)).foregroundStyle(Theme.mint)
-                            .outlined(.white, width: 2).offset(y: -s * 0.9)
-                    }
-                } else {
-                    StarShape().fill(Color.white.opacity(0.2))
-                        .overlay(StarShape().stroke(Color.white, style: StrokeStyle(lineWidth: s * 0.06, lineJoin: .round, dash: [s * 0.12, s * 0.09])))
+                Circle().fill(Color(red: 1, green: 0.9, blue: 0.35).opacity(solid ? (collected ? 0.7 : 0.35) : 0.15))
+                    .scaleEffect(collected ? 1.9 : 1.35)
+                Image("ItemStar")
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFit()
+                    .frame(width: s * 1.1, height: s * 1.1)
+                    .rotationEffect(.degrees(sin(time * 3) * 10))
+                    .opacity(solid ? 1 : 0.5)
+                if collected {
+                    Text("+2").font(Theme.font(s * 0.5, .black)).foregroundStyle(Theme.mint)
+                        .outlined(.white, width: 2).offset(y: -s * 0.95)
+                        .fixedSize()
                 }
             }
             .frame(width: s, height: s)
@@ -364,44 +122,53 @@ struct StarGoodie: View {
     }
 }
 
-/// Statue Tag's traffic light, with a face.
-struct TrafficLight: View {
-    let green: Bool
+/// Statue Tag's watcher, at the top of the screen: its back while players dance, its face when it turns to
+/// catch them. A Kenney model rendered from the back and the front (two pictures), flipped like a card as it
+/// turns. From stage 7 it holds up the pose to freeze in.
+struct WatcherView: View {
+    let look: Int
+    let facing: Double
+    let card: [Joint: CGPoint]
+    let label: String
     let scale: CGFloat
     let time: Double
 
-    var body: some View {
-        let lamp = 100 * scale
-        VStack(spacing: 22 * scale) {
-            bulb(on: !green, color: Color(red: 1, green: 0.23, blue: 0.3), size: lamp)
-            bulb(on: green, color: Color(red: 0.2, green: 0.9, blue: 0.45), size: lamp)
-        }
-        .padding(.vertical, 22 * scale).padding(.horizontal, 22 * scale)
-        .background(RoundedRectangle(cornerRadius: 50 * scale).fill(Color(red: 0.17, green: 0.18, blue: 0.36)))
-        .overlay(RoundedRectangle(cornerRadius: 50 * scale).stroke(Color.white, lineWidth: 8 * scale))
-        .shadow(color: Theme.navy.opacity(0.45), radius: 0, x: 0, y: 8 * scale)
-        .rotationEffect(.degrees(green ? sin(time * 8) * 6 : 0))
-    }
+    private var watcher: StatueWatcher { StatueWatcher(rawValue: look) ?? .kid }
 
-    @ViewBuilder private func bulb(on: Bool, color: Color, size: CGFloat) -> some View {
-        ZStack {
-            Circle().fill(on ? color : color.opacity(0.22))
-            if on {
-                HStack(spacing: size * 0.2) {
-                    Capsule().fill(Color.white).frame(width: size * 0.16, height: size * 0.22)
-                    Capsule().fill(Color.white).frame(width: size * 0.16, height: size * 0.22)
+    var body: some View {
+        GeometryReader { g in
+            let side = min(g.size.height * 0.3, g.size.width * 0.3)
+            let front = facing >= 0.5
+            let looking = facing >= 0.99
+            VStack(spacing: 6 * scale) {
+                ZStack {
+                    Circle().fill((looking ? Theme.coral : Theme.mint).opacity(0.35))
+                        .overlay(Circle().stroke(Color.white, lineWidth: 5 * scale))
+                    Image(front ? watcher.front : watcher.back)
+                        .resizable()
+                        .interpolation(.high)
+                        .scaledToFit()
+                        .padding(side * 0.06)
+                        // Turning round: squeezed flat halfway, like a card flipping over.
+                        .scaleEffect(x: max(0.08, CGFloat(abs(cos(facing * .pi)))), y: 1)
+                        .rotationEffect(.degrees(looking ? 0 : 3 * sin(time * 6)))
                 }
-                .offset(y: -size * 0.08)
-                if green {
-                    Smile().stroke(Theme.navy, style: StrokeStyle(lineWidth: size * 0.06, lineCap: .round))
-                        .frame(width: size * 0.36, height: size * 0.12).offset(y: size * 0.2)
-                } else {
-                    Capsule().fill(Theme.navy).frame(width: size * 0.3, height: size * 0.07).offset(y: size * 0.22)
-                }
+                .frame(width: side, height: side)
+                .shadow(color: Theme.navy.opacity(0.4), radius: 0, x: 0, y: 6 * scale)
+                Text(looking ? "FREEZE!" : "Dance!")
+                    .font(Theme.font(30 * scale, .black))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 18 * scale).padding(.vertical, 4 * scale)
+                    .background(Capsule().fill(looking ? Theme.coral : Theme.mint))
+                    .overlay(Capsule().stroke(Color.white, lineWidth: 3 * scale))
+            }
+            .position(x: g.size.width / 2, y: side / 2 + g.size.height * 0.06)
+            if !card.isEmpty {
+                MirrorCard(points: card, color: -1, label: label, scale: scale * 0.75)
+                    .position(x: g.size.width * (g.size.width > g.size.height ? 0.85 : 0.5),
+                              y: g.size.height * (g.size.width > g.size.height ? 0.36 : 0.5))
             }
         }
-        .frame(width: size, height: size)
-        .shadow(color: on ? color : .clear, radius: on ? size * 0.4 : 0)
     }
 }
 
@@ -432,6 +199,7 @@ struct FacePromptCard: View {
     }
 }
 
+/// The face to copy, built from the goal's parts, so double faces (wink + big O, tilt + sleepy...) show both.
 struct PromptFace: View {
     let goal: FaceGoal
     let time: Double
@@ -440,9 +208,8 @@ struct PromptFace: View {
         GeometryReader { g in
             let m = min(g.size.width, g.size.height)
             let ink = Theme.navy
-            let wink = goal == .wink || goal == .cheeky
-            let closed = goal == .sleepy
-            let look: CGFloat = goal == .peek ? CGFloat(sin(time * 2.5) >= 0 ? 1 : -1) * m * 0.05 : 0
+            let closed = goal.sleeps
+            let look: CGFloat = goal.peeks ? CGFloat(sin(time * 2.5) >= 0 ? 1 : -1) * m * 0.05 : 0
             ZStack {
                 Circle().fill(Color(red: 1.0, green: 0.84, blue: 0.25))
                 Circle().stroke(ink, lineWidth: m * 0.035)
@@ -454,11 +221,10 @@ struct PromptFace: View {
                 .offset(y: m * 0.1)
                 // Eyes
                 HStack(spacing: m * 0.2) {
-                    eye(m: m, closed: closed || wink, look: look, ink: ink)
+                    eye(m: m, closed: closed || goal.winks, look: look, ink: ink)
                     eye(m: m, closed: closed, look: look, ink: ink)
                 }
                 .offset(y: -m * 0.1)
-                // Mouth
                 mouth(m: m, ink: ink)
                     .offset(y: m * 0.22)
                 if closed {
@@ -468,7 +234,7 @@ struct PromptFace: View {
                         .outlined(ink, width: 2)
                         .offset(x: m * 0.42, y: -m * 0.42 - CGFloat(sin(time * 2)) * m * 0.03)
                 }
-                if goal == .peek {
+                if goal.peeks {
                     Image(systemName: "arrow.left.and.right")
                         .font(.system(size: m * 0.16, weight: .black))
                         .foregroundStyle(.white)
@@ -476,8 +242,8 @@ struct PromptFace: View {
                 }
             }
             .frame(width: m, height: m)
-            .rotationEffect(.degrees(goal == .tilt ? 22 * sin(time * 2.2).polarity : 0))
-            .animation(.spring(response: 0.35, dampingFraction: 0.6), value: goal == .tilt ? sin(time * 2.2).polarity : 0)
+            .rotationEffect(.degrees(goal.tilts ? 22 * sin(time * 2.2).polarity : 0))
+            .animation(.spring(response: 0.35, dampingFraction: 0.6), value: goal.tilts ? sin(time * 2.2).polarity : 0)
         }
     }
 
@@ -498,14 +264,13 @@ struct PromptFace: View {
 
     @ViewBuilder
     private func mouth(m: CGFloat, ink: Color) -> some View {
-        switch goal {
-        case .bigO, .cheeky:
+        if goal.oMouth {
             Ellipse().fill(Color(red: 0.55, green: 0.1, blue: 0.2))
                 .overlay(Ellipse().stroke(ink, lineWidth: m * 0.03))
                 .frame(width: m * 0.2, height: m * 0.26)
-        case .sleepy:
+        } else if goal.sleeps {
             Capsule().fill(ink).frame(width: m * 0.12, height: m * 0.03)
-        default:
+        } else {
             Smile()
                 .stroke(ink, style: StrokeStyle(lineWidth: m * 0.04, lineCap: .round))
                 .frame(width: m * 0.32, height: m * 0.12)
@@ -517,12 +282,37 @@ private extension Double {
     var polarity: Double { self >= 0 ? 1 : -1 }
 }
 
+struct Smile: Shape {
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: r.minX, y: r.minY))
+        p.addQuadCurve(to: CGPoint(x: r.maxX, y: r.minY), control: CGPoint(x: r.midX, y: r.maxY * 1.6))
+        return p
+    }
+}
+
 /// A downward arc for a shut eye.
 struct ClosedEye: Shape {
     func path(in r: CGRect) -> Path {
         var p = Path()
         p.move(to: CGPoint(x: r.minX, y: r.minY))
         p.addQuadCurve(to: CGPoint(x: r.maxX, y: r.minY), control: CGPoint(x: r.midX, y: r.maxY * 2))
+        return p
+    }
+}
+
+/// A five-pointed star, for the "POW!" burst.
+struct StarShape: Shape {
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        let c = CGPoint(x: r.midX, y: r.midY), outer = min(r.width, r.height) / 2, inner = outer * 0.45
+        for i in 0..<10 {
+            let a = CGFloat(i) * .pi / 5 - .pi / 2
+            let rad = i % 2 == 0 ? outer : inner
+            let q = CGPoint(x: c.x + cos(a) * rad, y: c.y + sin(a) * rad)
+            if i == 0 { p.move(to: q) } else { p.addLine(to: q) }
+        }
+        p.closeSubpath()
         return p
     }
 }

@@ -3,6 +3,9 @@ import SwiftUI
 // The games added in v1.7. Every mode uses the same engine: shapes on screen, body tracking,
 // a snapshot, and scoring by body part. Positions are normalized to the camera image (0...1);
 // sizes are in camera-height units, with `aspect` (width / height) used to keep circles round.
+//
+// Since 1.12 every game has 10 stages (`RoundContext.level`, see Stages.swift) that get harder one by one,
+// and every game scores a round from 0 to 10 (Kelvin, 2026-12-11).
 
 // MARK: - Shared helpers
 
@@ -20,6 +23,19 @@ func bounce(_ v: CGFloat, _ lo: CGFloat, _ hi: CGFloat) -> CGFloat {
     return lo + (m <= span ? m : 2 * span - m)
 }
 
+/// 0 to 1 with a gentle start and finish.
+func smooth(_ t: Double) -> Double {
+    let x = min(1, max(0, t))
+    return x * x * (3 - 2 * x)
+}
+
+extension Seg {
+    /// The same capsule, moved sideways by `dx` (normalized x).
+    func moved(_ dx: CGFloat) -> Seg {
+        Seg(a: CGPoint(x: a.x + dx, y: a.y), b: CGPoint(x: b.x + dx, y: b.y), r: r)
+    }
+}
+
 enum Judge {
     /// Body parts with at least one joint passing `test`.
     static func partsHit(_ pose: Pose, parts: [BodyPart], test: (CGPoint) -> Bool) -> Set<BodyPart> {
@@ -27,8 +43,6 @@ enum Judge {
         for part in parts where part.joints.compactMap({ pose[$0] }).contains(where: test) { hit.insert(part) }
         return hit
     }
-
-    static func penalty(_ hit: Set<BodyPart>) -> Int { hit.reduce(0) { $0 + $1.penalty } }
 
     static func points(_ hit: Set<BodyPart>, _ pose: Pose) -> [CGPoint] {
         hit.flatMap { $0.joints.compactMap { pose[$0] } }
@@ -39,6 +53,26 @@ enum Judge {
         guard let l = pose[.leftShoulder], let r = pose[.rightShoulder] else { return fallback }
         return clamp(hdist(l, r, aspect) * 4.2, 0.25, 1.6)
     }
+
+    /// Points for staying clear, out of `total`, the same way in every game: a touch on the head loses them
+    /// all, on the body half, and on each arm or leg 30% (Dodge & Grab, Laser Grid, Boss Battle).
+    static func dodgePoints(_ hit: Set<BodyPart>, outOf total: Int) -> Int {
+        if hit.isEmpty { return total }
+        if hit.contains(.head) { return 0 }
+        var lost: CGFloat = 0
+        if !hit.isDisjoint(with: [BodyPart.neck, .leftShoulder, .rightShoulder, .leftHip, .rightHip]) { lost += 0.5 }
+        let limbs: [[BodyPart]] = [[.leftElbow, .leftWrist], [.rightElbow, .rightWrist], [.leftKnee, .leftAnkle], [.rightKnee, .rightAnkle]]
+        for limb in limbs where !hit.isDisjoint(with: limb) { lost += 0.3 }
+        return Int((CGFloat(total) * (1 - min(1, lost))).rounded())
+    }
+
+    /// A share (0...1) of `total` points, rounded.
+    static func scaled(_ share: CGFloat, outOf total: Int) -> Int {
+        Int((CGFloat(total) * clamp(share, 0, 1)).rounded())
+    }
+
+    /// A round's points stay inside 0...10 in every game.
+    static func capped(_ v: Int) -> Int { min(10, max(0, v)) }
 }
 
 extension RoundContext {
@@ -48,14 +82,81 @@ extension RoundContext {
         let bottom = upperBody ? clamp(avgHeadY + 0.5 * hf, top + 0.25, 0.98) : clamp(avgFootY + 0.02, top + 0.3, 0.98)
         return (top, bottom)
     }
+
+    /// Who reads the TV a moment late: tabletop play has no TV, so no delay.
+    var seenDelay: Double { settings.tabletop ? 0 : settings.tvDelay }
 }
 
-// MARK: - Pose templates (Hole in the Wall cut-outs, Mirror Me's Jom Bot)
+// MARK: - Comparing poses (Mirror Me, Statue Tag's poses)
+
+/// Compares poses by the angles of the arms and legs, so body size and where someone stands don't matter.
+enum PoseMatch {
+    static let limbs: [(Joint, Joint)] = [
+        (.leftShoulder, .leftElbow), (.leftElbow, .leftWrist), (.rightShoulder, .rightElbow), (.rightElbow, .rightWrist),
+        (.leftHip, .leftKnee), (.leftKnee, .leftAnkle), (.rightHip, .rightKnee), (.rightKnee, .rightAnkle),
+    ]
+
+    /// A pose's points in camera-height units (x stretched by the aspect), so its angles are true.
+    static func hu(_ pose: Pose, aspect: CGFloat) -> [Joint: CGPoint] {
+        var out: [Joint: CGPoint] = [:]
+        for (j, p) in pose.points { out[j] = CGPoint(x: p.x * aspect, y: p.y) }
+        return out
+    }
+
+    static func swapSide(_ j: Joint) -> Joint {
+        let s = j.rawValue
+        if s.hasPrefix("left") { return Joint(rawValue: "right" + s.dropFirst(4)) ?? j }
+        if s.hasPrefix("right") { return Joint(rawValue: "left" + s.dropFirst(5)) ?? j }
+        return j
+    }
+
+    /// 0...1: how closely the limb angles of `b` (a player) match `a` (the pose to copy), also trying the mirror
+    /// image. `off` lists the player's joints that are clearly wrong. Nil when too little is visible.
+    static func similarity(_ a: [Joint: CGPoint], _ b: [Joint: CGPoint], upper: Bool) -> (score: CGFloat, off: [Joint])? {
+        func angle(_ p: [Joint: CGPoint], _ j1: Joint, _ j2: Joint, flip: Bool) -> CGFloat? {
+            guard let a = p[j1], let b = p[j2] else { return nil }
+            return atan2(b.y - a.y, (b.x - a.x) * (flip ? -1 : 1))
+        }
+        let used = upper ? Array(limbs.prefix(4)) : limbs
+        var best: (CGFloat, [Joint])?
+        for flip in [false, true] {
+            var diffs: [CGFloat] = [], off: [Joint] = []
+            for (j1, j2) in used {
+                let b1 = flip ? swapSide(j1) : j1, b2 = flip ? swapSide(j2) : j2
+                guard let x = angle(a, j1, j2, flip: false), let y = angle(b, b1, b2, flip: flip) else { continue }
+                var d = abs(x - y)
+                if d > .pi { d = 2 * .pi - d }
+                diffs.append(d)
+                if d > .pi / 5 { off.append(b2) }
+            }
+            guard diffs.count >= 2 else { continue }
+            let score = max(0, 1 - (diffs.reduce(0, +) / CGFloat(diffs.count)) / (.pi / 2))
+            if best == nil || score > best!.0 { best = (score, off) }
+        }
+        return best.map { (score: $0.0, off: $0.1) }
+    }
+
+    /// Fits points into a unit square, centered, keeping their shape (for the pose cards).
+    static func fit(_ pts: [Joint: CGPoint]) -> [Joint: CGPoint] {
+        let xs = pts.values.map(\.x), ys = pts.values.map(\.y)
+        guard let minX = xs.min(), let maxX = xs.max(), let minY = ys.min(), let maxY = ys.max() else { return [:] }
+        let w = maxX - minX, h = maxY - minY, s = max(w, h, 0.001)
+        var out: [Joint: CGPoint] = [:]
+        for (j, p) in pts {
+            out[j] = CGPoint(x: (p.x - minX) / s + (s - w) / (2 * s), y: (p.y - minY) / s + (s - h) / (2 * s))
+        }
+        return out
+    }
+}
+
+// MARK: - Pose templates (Hole in the Wall cut-outs, Mirror Me's Jom Bot, Statue Tag's poses)
 
 struct PoseTemplate {
     let name: String
     /// Uses the legs, so it is skipped in tabletop and upper-body play.
     let fullBody: Bool
+    /// 0 = easiest. Harder shapes unlock every two stages (see `pick`).
+    let tier: Int
     /// Joint offsets from the neck, in body heights (x to the right of the screen, y down).
     let points: [Joint: CGPoint]
 
@@ -67,7 +168,7 @@ struct PoseTemplate {
         .leftAnkle: CGPoint(x: -0.09, y: 0.88), .rightAnkle: CGPoint(x: 0.09, y: 0.88),
     ]
 
-    private static func make(_ name: String, le: (CGFloat, CGFloat), lw: (CGFloat, CGFloat),
+    private static func make(_ name: String, tier: Int, le: (CGFloat, CGFloat), lw: (CGFloat, CGFloat),
                              re: (CGFloat, CGFloat)? = nil, rw: (CGFloat, CGFloat)? = nil,
                              legs: [Joint: CGPoint] = [:]) -> PoseTemplate {
         var p = base
@@ -76,28 +177,37 @@ struct PoseTemplate {
         p[.rightElbow] = re.map { CGPoint(x: $0.0, y: $0.1) } ?? CGPoint(x: -le.0, y: le.1)
         p[.rightWrist] = rw.map { CGPoint(x: $0.0, y: $0.1) } ?? CGPoint(x: -lw.0, y: lw.1)
         for (j, v) in legs { p[j] = v }
-        return PoseTemplate(name: name, fullBody: !legs.isEmpty, points: p)
+        return PoseTemplate(name: name, fullBody: !legs.isEmpty, tier: tier, points: p)
     }
 
     static let all: [PoseTemplate] = [
-        make("Soldier", le: (-0.13, 0.18), lw: (-0.14, 0.33)),
-        make("Y", le: (-0.17, -0.12), lw: (-0.24, -0.27)),
-        make("T", le: (-0.26, 0.02), lw: (-0.41, 0.02)),
-        make("Muscles", le: (-0.26, 0.03), lw: (-0.25, -0.14)),
-        make("Wave", le: (-0.14, -0.13), lw: (-0.16, -0.29), re: (0.13, 0.18), rw: (0.14, 0.33)),
-        make("Teapot", le: (-0.22, 0.2), lw: (-0.1, 0.34), re: (0.24, -0.02), rw: (0.36, -0.14)),
-        make("Star", le: (-0.17, -0.12), lw: (-0.24, -0.27),
+        make("Soldier", tier: 0, le: (-0.13, 0.18), lw: (-0.14, 0.33)),
+        make("Y", tier: 0, le: (-0.17, -0.12), lw: (-0.24, -0.27)),
+        make("T", tier: 0, le: (-0.26, 0.02), lw: (-0.41, 0.02)),
+        make("Muscles", tier: 1, le: (-0.26, 0.03), lw: (-0.25, -0.14)),
+        make("Wave", tier: 1, le: (-0.14, -0.13), lw: (-0.16, -0.29), re: (0.13, 0.18), rw: (0.14, 0.33)),
+        make("Airplane", tier: 1, le: (-0.25, -0.06), lw: (-0.38, -0.14), re: (0.25, 0.1), rw: (0.38, 0.18)),
+        make("Teapot", tier: 2, le: (-0.22, 0.2), lw: (-0.1, 0.34), re: (0.24, -0.02), rw: (0.36, -0.14)),
+        make("Superhero", tier: 2, le: (-0.12, -0.15), lw: (-0.13, -0.31), re: (0.22, 0.2), rw: (0.1, 0.34)),
+        make("Robot", tier: 2, le: (-0.26, 0.03), lw: (-0.25, -0.14), re: (0.26, 0.03), rw: (0.27, 0.2)),
+        make("Star", tier: 2, le: (-0.17, -0.12), lw: (-0.24, -0.27),
              legs: [.leftKnee: CGPoint(x: -0.15, y: 0.6), .rightKnee: CGPoint(x: 0.15, y: 0.6),
                     .leftAnkle: CGPoint(x: -0.25, y: 0.85), .rightAnkle: CGPoint(x: 0.25, y: 0.85)]),
-        make("Flamingo", le: (-0.26, 0.02), lw: (-0.41, 0.02),
+        make("Disco", tier: 3, le: (-0.17, -0.12), lw: (-0.24, -0.27), re: (0.2, 0.16), rw: (0.3, 0.29)),
+        make("Flamingo", tier: 3, le: (-0.26, 0.02), lw: (-0.41, 0.02),
              legs: [.leftKnee: CGPoint(x: -0.12, y: 0.5), .leftAnkle: CGPoint(x: -0.03, y: 0.66)]),
+        make("Kick", tier: 3, le: (-0.24, 0.08), lw: (-0.37, 0.12), re: (0.2, -0.08), rw: (0.3, -0.2),
+             legs: [.rightKnee: CGPoint(x: 0.2, y: 0.55), .rightAnkle: CGPoint(x: 0.36, y: 0.66)]),
     ]
 
-    static func pick(upperBody: Bool, round: Int, avoid: String?) -> PoseTemplate {
-        // Easy shapes first, then anything.
-        let pool = all.filter { (!upperBody || !$0.fullBody) && $0.name != avoid }
-        let easy = pool.filter { ["Soldier", "Y", "T"].contains($0.name) }
-        return ((round < 2 ? easy : pool).randomElement()) ?? all[0]
+    /// A shape for a stage: the three easiest on the first two stages, a harder group unlocking every two
+    /// stages, and the easiest group dropping out from stage 8.
+    static func pick(upperBody: Bool, level: Int, avoid: String?) -> PoseTemplate {
+        let top = min(3, level / 2)
+        let low = level >= 7 ? 1 : 0
+        let fits = all.filter { (!upperBody || !$0.fullBody) && $0.name != avoid }
+        let pool = fits.filter { $0.tier <= top && $0.tier >= low }
+        return pool.randomElement() ?? fits.randomElement() ?? all[0]
     }
 }
 
@@ -113,25 +223,41 @@ final class HoleInWallMode: GameMode {
     private var template = PoseTemplate.all[0]
     private var aspect: CGFloat = 16.0 / 9.0
     private var upper = false
+    /// How much bigger than the drawn hole a joint may be and still fit: tighter stage by stage.
+    private var tolerance: CGFloat = 1.3
+    /// From stage 5 the holes slide sideways as the wall comes in: how far (normalized x) by the snapshot.
+    private var slide: CGFloat = 0
+    private var look = 0
 
     func startRound(_ ctx: RoundContext) {
         aspect = ctx.aspect
         upper = ctx.upperBody
-        template = PoseTemplate.pick(upperBody: upper, round: ctx.round, avoid: template.name)
-        telegraphDuration = max(2.2, 3.2 - Double(ctx.round) * 0.12) + ctx.settings.tvDelay
-        liveDuration = max(2.2, 3.2 - Double(ctx.round) * 0.1)
+        look = ctx.level / 2
+        let i = Double(ctx.level), r = Double(ctx.round)
+        template = PoseTemplate.pick(upperBody: upper, level: ctx.level, avoid: template.name)
+        telegraphDuration = max(1.8, 3.2 - 0.09 * i - 0.08 * r) + ctx.settings.tvDelay
+        liveDuration = max(1.8, 3.2 - 0.1 * i - 0.06 * r)
+        tolerance = 1.3 - 0.035 * CGFloat(ctx.level)
         holes = []
         let players = ctx.players.filter { $0.pose != nil }
         if players.isEmpty {
-            let h = ctx.unit
-            holes = [Hole(playerID: -1, neck: CGPoint(x: 0.5, y: 0.3), segs: segs(neck: CGPoint(x: 0.5, y: 0.3), h: h))]
-            return
+            let neck = CGPoint(x: 0.5, y: 0.3)
+            holes = [Hole(playerID: -1, neck: neck, segs: segs(neck: neck, h: ctx.unit))]
         }
         for p in players {
             guard let pose = p.pose else { continue }
             let h = Judge.bodyHeight(pose, aspect: aspect, fallback: ctx.unit)
             let neck = pose[.neck] ?? pose.shoulderMid ?? pose.center
             holes.append(Hole(playerID: p.id, neck: neck, segs: segs(neck: neck, h: h)))
+        }
+        // Sliding holes: a small step on stages 5 and 6, a big one from stage 7, a little more each round.
+        slide = 0
+        if ctx.level >= 4 {
+            let step = ctx.unit * ((ctx.level >= 6 ? 0.34 : 0.22) + 0.015 * CGFloat(r)) / max(0.2, aspect)
+            let xs = holes.map(\.neck.x)
+            let fitsRight = (xs.max() ?? 0.5) + step <= 0.9, fitsLeft = (xs.min() ?? 0.5) - step >= 0.1
+            let dir: CGFloat = fitsRight && fitsLeft ? (Bool.random() ? 1 : -1) : (fitsRight ? 1 : -1)
+            slide = step * dir
         }
     }
 
@@ -159,12 +285,22 @@ final class HoleInWallMode: GameMode {
         return out
     }
 
-    func items(phase: RoundPhase, progress: Double) -> [DrawItem] {
-        let all = holes.map(\.segs)
+    /// The holes slide during the first 70% of the live part, then hold still so players can settle in.
+    private func shift(_ phase: RoundPhase, _ progress: Double) -> CGFloat {
         switch phase {
-        case .telegraph: return [.wall(holes: all, approach: 0, solid: false)]
-        case .live: return [.wall(holes: all, approach: progress, solid: true)]
-        case .frozen: return [.wall(holes: all, approach: 1, solid: true)]
+        case .telegraph: return 0
+        case .live: return slide * CGFloat(smooth(progress / 0.7))
+        case .frozen: return slide
+        }
+    }
+
+    func items(phase: RoundPhase, progress: Double) -> [DrawItem] {
+        let dx = shift(phase, progress)
+        let all = holes.map { $0.segs.map { $0.moved(dx) } }
+        switch phase {
+        case .telegraph: return [.wall(holes: all, approach: 0, solid: false, look: look)]
+        case .live: return [.wall(holes: all, approach: progress, solid: true, look: look)]
+        case .frozen: return [.wall(holes: all, approach: 1, solid: true, look: look)]
         }
     }
 
@@ -178,9 +314,10 @@ final class HoleInWallMode: GameMode {
             }
             // Your own hole if you have one, otherwise the nearest.
             let neck = pose[.neck] ?? pose.center
+            func at(_ h: Hole) -> CGPoint { CGPoint(x: h.neck.x + slide, y: h.neck.y) }
             let own = holes.first(where: { $0.playerID == p.id })
-            let hole = own ?? holes.min(by: { hdist($0.neck, neck, aspect) < hdist($1.neck, neck, aspect) })
-            let segs = hole?.segs ?? []
+            let hole = own ?? holes.min(by: { hdist(at($0), neck, aspect) < hdist(at($1), neck, aspect) })
+            let segs = (hole?.segs ?? []).map { $0.moved(slide) }
             var r = RoundResult()
             r.streakEligible = true
             var inside = 0, counted = 0
@@ -188,7 +325,7 @@ final class HoleInWallMode: GameMode {
                 let pts = part.joints.compactMap { pose[$0] }
                 guard !pts.isEmpty else { continue }  // Hidden points are not scored.
                 counted += 1
-                let fits = pts.allSatisfy { pt in segs.contains { $0.contains(pt, aspect: aspect, tolerance: 1.2) } }
+                let fits = pts.allSatisfy { pt in segs.contains { $0.contains(pt, aspect: aspect, tolerance: tolerance) } }
                 if fits {
                     inside += 1
                     r.goodPoints += pts
@@ -196,10 +333,10 @@ final class HoleInWallMode: GameMode {
                     r.hitPoints += pts
                 }
             }
-            r.delta = inside
+            // Every body part through the hole is worth a share of 10.
+            r.delta = counted == 0 ? 0 : Judge.scaled(CGFloat(inside) / CGFloat(counted), outOf: 10)
             if counted >= 4 && inside == counted {
                 r.clean = true
-                r.bonus = 5
                 r.note = "Perfect fit!"
             } else {
                 r.note = inside * 2 >= counted ? "Squeezed through!" : "Bonk! Hit the wall!"
@@ -211,8 +348,10 @@ final class HoleInWallMode: GameMode {
 
     func banner(phase: RoundPhase) -> String {
         switch phase {
-        case .telegraph: return "Strike the \(template.name) pose!"
-        case .live: return "HERE IT COMES!"
+        case .telegraph:
+            if slide == 0 { return "Strike the \(template.name) pose!" }
+            return "\(template.name) pose, and follow the hole \(slide > 0 ? "→" : "←")"
+        case .live: return slide == 0 ? "HERE IT COMES!" : "FOLLOW THE HOLE!"
         case .frozen: return "SNAP!"
         }
     }
@@ -227,37 +366,62 @@ final class LaserGridMode: GameMode {
     var hidesCountdown: Bool { true }
 
     private enum Motion { case horizontal, vertical, spin }
-    private struct Beam { var motion: Motion; var start: CGFloat; var speed: CGFloat; var pivot: CGPoint }
+    /// A beam. Blinking ones (stage 5 on) are on for `on` seconds, then off for `off`, and only zap while on.
+    private struct Beam {
+        var motion: Motion
+        var start: CGFloat
+        var speed: CGFloat
+        var pivot: CGPoint
+        var on: Double = 0
+        var off: Double = 0
+        var phase: Double = 0
+    }
     private var beams: [Beam] = []
     private var lo: CGFloat = 0.1, hi: CGFloat = 0.95
     private var aspect: CGFloat = 16.0 / 9.0
     private var thick: CGFloat = 0.014
     private var margin: CGFloat = 0.02
     private var upper = false
+    private var hue = 0
 
     func startRound(_ ctx: RoundContext) {
         aspect = ctx.aspect
         upper = ctx.upperBody
+        hue = ctx.level / 2
         let area = ctx.playArea
         lo = area.top
         hi = area.bottom
-        thick = 0.014 * ctx.hf
+        let i = ctx.level, r = ctx.round
+        thick = (0.013 + 0.0006 * CGFloat(i)) * ctx.hf
         margin = ctx.unit * 0.03
-        telegraphDuration = 2.4 + ctx.settings.tvDelay
+        telegraphDuration = max(1.8, 2.4 - 0.04 * Double(i)) + ctx.settings.tvDelay
         // The snapshot fires at a random moment.
-        liveDuration = Double.random(in: 2.0...(3.6 + min(2.0, Double(ctx.round) * 0.3)))
-        let count = min(5, 2 + ctx.round / 2)
-        let speedUp = 1 + CGFloat(ctx.round) * 0.05
-        beams = (0..<count).map { i in
+        liveDuration = Double.random(in: 2.0...(3.4 + min(2.0, Double(r) * 0.3)))
+        // More beams and faster ones stage by stage; spinners from stage 3 (two from stage 7), blinkers from stage 5.
+        let count = min(6, 2 + i / 3 + r / 2)
+        let speedUp = 1 + CGFloat(i) * 0.08 + CGFloat(r) * 0.05
+        let spinners = i >= 6 ? 2 : (i >= 2 ? 1 : 0)
+        let blinkers = i >= 4 ? (i >= 5 ? 2 : 1) : 0
+        beams = (0..<count).map { k in
             let sign: CGFloat = Bool.random() ? 1 : -1
-            if ctx.round >= 3 && i == 0 {
-                return Beam(motion: .spin, start: CGFloat.random(in: 0...(2 * .pi)), speed: CGFloat.random(in: 0.5...0.9) * sign,
-                            pivot: CGPoint(x: CGFloat.random(in: 0.35...0.65), y: (lo + hi) / 2))
+            var b: Beam
+            if k < spinners {
+                b = Beam(motion: .spin, start: CGFloat.random(in: 0...(2 * .pi)),
+                         speed: CGFloat.random(in: 0.5...0.85) * (1 + 0.04 * CGFloat(i)) * sign,
+                         pivot: CGPoint(x: CGFloat.random(in: 0.3...0.7), y: (lo + hi) / 2))
+            } else if Bool.random() {
+                b = Beam(motion: .horizontal, start: CGFloat.random(in: lo...hi),
+                         speed: CGFloat.random(in: 0.08...0.15) * ctx.hf * speedUp * sign, pivot: .zero)
+            } else {
+                b = Beam(motion: .vertical, start: CGFloat.random(in: 0.05...0.95),
+                         speed: CGFloat.random(in: 0.07...0.13) * ctx.wf * speedUp * sign, pivot: .zero)
             }
-            if Bool.random() {
-                return Beam(motion: .horizontal, start: CGFloat.random(in: lo...hi), speed: CGFloat.random(in: 0.08...0.15) * ctx.hf * speedUp * sign, pivot: .zero)
+            if k >= spinners && k < spinners + blinkers {
+                b.on = Double.random(in: 0.9...1.4)
+                b.off = Double.random(in: 0.5...0.8)
+                b.phase = Double.random(in: 0...2)
             }
-            return Beam(motion: .vertical, start: CGFloat.random(in: 0.05...0.95), speed: CGFloat.random(in: 0.07...0.13) * ctx.wf * speedUp * sign, pivot: .zero)
+            return b
         }
     }
 
@@ -277,6 +441,11 @@ final class LaserGridMode: GameMode {
         }
     }
 
+    private func isOn(_ b: Beam, _ t: Double) -> Bool {
+        guard b.on > 0 else { return true }
+        return (t + b.phase).truncatingRemainder(dividingBy: b.on + b.off) < b.on
+    }
+
     private var endTime: Double { telegraphDuration + liveDuration }
 
     func items(phase: RoundPhase, progress: Double) -> [DrawItem] {
@@ -286,11 +455,12 @@ final class LaserGridMode: GameMode {
         case .live: t = telegraphDuration + progress * liveDuration
         case .frozen: t = endTime
         }
-        return beams.map { .laser(seg($0, t: t), solid: phase != .telegraph) }
+        return beams.map { .laser(seg($0, t: t), solid: phase != .telegraph && isOn($0, t), hue: hue) }
     }
 
     func judge(poses: [Int: Pose], outlines: [Int: [CGPoint]], players: [Player], settings: GameSettings) -> [Int: RoundResult] {
-        let finals = beams.map { seg($0, t: endTime) }
+        // A blinking beam that is off at the snapshot can't zap anyone.
+        let finals = beams.filter { isOn($0, endTime) }.map { seg($0, t: endTime) }
         let parts = BodyPart.scored(upperBodyOnly: upper)
         var out: [Int: RoundResult] = [:]
         for p in players {
@@ -302,13 +472,12 @@ final class LaserGridMode: GameMode {
             var r = RoundResult()
             r.streakEligible = true
             r.hitPoints = Judge.points(hit, pose)
-            r.delta = -Judge.penalty(hit)
+            r.delta = Judge.dodgePoints(hit, outOf: 10)
+            r.clean = hit.isEmpty
             if hit.isEmpty {
-                r.clean = true
-                r.bonus = 5
                 r.note = "Untouched!"
             } else {
-                r.note = hit.contains(.head) ? "Zapped on the head!" : "Zapped!"
+                r.note = hit.contains(.head) ? "Zapped on the head!" : (r.delta >= 7 ? "Just grazed!" : "Zapped!")
             }
             out[p.id] = r
         }
@@ -317,7 +486,7 @@ final class LaserGridMode: GameMode {
 
     func banner(phase: RoundPhase) -> String {
         switch phase {
-        case .telegraph: return "Lasers warming up..."
+        case .telegraph: return beams.contains { $0.on > 0 } ? "Watch the blinking ones..." : "Lasers warming up..."
         case .live: return "DON'T GET ZAPPED!"
         case .frozen: return "ZAP!"
         }
@@ -331,8 +500,9 @@ final class MirrorMeMode: GameMode {
     private(set) var telegraphDuration = 4.0
     private(set) var liveDuration = 2.8
 
-    /// nil = Jom Bot leads (solo play, or the leader isn't in view).
+    /// nil = Jom Bot leads (solo play, two-pose rounds, or the leader isn't in view).
     private var leaderID: Int?
+    private var leaderName = ""
     private var bot = PoseTemplate.all[0]
     /// The pose to copy, in camera-height units (x stretched by aspect).
     private var target: [Joint: CGPoint] = [:]
@@ -341,116 +511,105 @@ final class MirrorMeMode: GameMode {
     private var leaderLatest: Pose?
     private var aspect: CGFloat = 16.0 / 9.0
     private var upper = false
-
-    private static let limbs: [(Joint, Joint)] = [
-        (.leftShoulder, .leftElbow), (.leftElbow, .leftWrist), (.rightShoulder, .rightElbow), (.rightElbow, .rightWrist),
-        (.leftHip, .leftKnee), (.leftKnee, .leftAnkle), (.rightHip, .rightKnee), (.rightKnee, .rightAnkle),
-    ]
+    /// Stage 5 on: the card hides once the copying starts, so players copy from memory.
+    private var memory = false
+    /// Stage 7 on: Jom Bot shows a second pose halfway through, and both count.
+    private var second: PoseTemplate?
+    private var switchAt: Double = 0
+    private var onSecond = false
+    private var firstScores: [Int: CGFloat] = [:]
+    /// The match that scores nothing and the match that scores full marks: stricter stage by stage.
+    private var zeroAt: CGFloat = 0.4
+    private var fullAt: CGFloat = 0.85
 
     func startRound(_ ctx: RoundContext) {
         aspect = ctx.aspect
         upper = ctx.upperBody
-        let ids = ctx.players.map(\.id)
-        leaderID = ids.count >= 2 ? ids[ctx.round % ids.count] : nil
-        bot = PoseTemplate.pick(upperBody: upper, round: ctx.round + 2, avoid: bot.name)
+        let i = ctx.level, r = ctx.round
+        bot = PoseTemplate.pick(upperBody: upper, level: i, avoid: bot.name)
+        second = nil
+        if i >= 6 && (r % 2 == 1 || i >= 8) {
+            second = PoseTemplate.pick(upperBody: upper, level: i, avoid: bot.name)
+        }
+        let ps = ctx.players
+        let leader: Player? = ps.count >= 2 && second == nil ? ps[r % ps.count] : nil
+        leaderID = leader?.id
+        leaderName = leader?.name ?? ""
+        memory = i >= 4
+        zeroAt = 0.4 + 0.02 * CGFloat(i)
+        fullAt = 0.85 + 0.01 * CGFloat(i)
         leaderLatest = nil
         target = [:]
         card = [:]
+        onSecond = false
+        firstScores = [:]
         if leaderID == nil { useBot() }
         telegraphDuration = (leaderID == nil ? 2.6 : 3.8) + ctx.settings.tvDelay
-        liveDuration = max(2.0, 3.0 - Double(ctx.round) * 0.1)
+        let copy = max(1.6, 3.0 - 0.12 * Double(i) - 0.05 * Double(r))
+        switchAt = copy
+        liveDuration = second == nil ? copy : copy * 2
     }
 
     private func useBot() {
         leaderID = nil
         target = bot.points
-        card = Self.fit(bot.points)
+        card = PoseMatch.fit(bot.points)
     }
 
-    private func hu(_ pose: Pose) -> [Joint: CGPoint] {
-        var out: [Joint: CGPoint] = [:]
-        for (j, p) in pose.points { out[j] = CGPoint(x: p.x * aspect, y: p.y) }
-        return out
-    }
-
-    /// Fits points into a unit square, centered, keeping their shape.
-    private static func fit(_ pts: [Joint: CGPoint]) -> [Joint: CGPoint] {
-        let xs = pts.values.map(\.x), ys = pts.values.map(\.y)
-        guard let minX = xs.min(), let maxX = xs.max(), let minY = ys.min(), let maxY = ys.max() else { return [:] }
-        let w = maxX - minX, h = maxY - minY, s = max(w, h, 0.001)
-        var out: [Joint: CGPoint] = [:]
-        for (j, p) in pts {
-            out[j] = CGPoint(x: (p.x - minX) / s + (s - w) / (2 * s), y: (p.y - minY) / s + (s - h) / (2 * s))
-        }
-        return out
-    }
+    /// 0...1: a similarity turned into this stage's grade.
+    private func grade(_ s: CGFloat) -> CGFloat { clamp((s - zeroAt) / (fullAt - zeroAt), 0, 1) }
 
     func tick(phase: RoundPhase, elapsed: Double, players: [Player]) {
-        guard let id = leaderID else { return }
         switch phase {
         case .telegraph:
+            guard let id = leaderID else { return }
             if let pose = players.first(where: { $0.id == id })?.pose {
                 leaderLatest = pose
-                card = Self.fit(hu(pose))
+                card = PoseMatch.fit(PoseMatch.hu(pose, aspect: aspect))
             }
         case .live:
             // The leader's pose locks in when the copying starts.
             if target.isEmpty {
                 if let pose = leaderLatest, pose.points.count >= 8 {
-                    target = hu(pose)
-                    card = Self.fit(target)
+                    target = PoseMatch.hu(pose, aspect: aspect)
+                    card = PoseMatch.fit(target)
                 } else {
                     useBot()
                 }
+            }
+            // Two-pose rounds: the first pose is judged at the switch, then the second one shows.
+            if let next = second, !onSecond, elapsed >= switchAt {
+                for p in players {
+                    guard let pose = p.pose, let s = PoseMatch.similarity(target, PoseMatch.hu(pose, aspect: aspect), upper: upper) else { continue }
+                    firstScores[p.id] = s.score
+                }
+                onSecond = true
+                target = next.points
+                card = PoseMatch.fit(next.points)
+                SoundFX.shared.tick()
             }
         case .frozen:
             break
         }
     }
 
-    /// 0...1: how closely the limb angles match, also trying the mirror image. Nil when too little is visible.
-    private func similarity(_ a: [Joint: CGPoint], _ b: [Joint: CGPoint]) -> (score: CGFloat, off: [Joint])? {
-        func angle(_ p: [Joint: CGPoint], _ j1: Joint, _ j2: Joint, flip: Bool) -> CGFloat? {
-            guard let a = p[j1], let b = p[j2] else { return nil }
-            return atan2(b.y - a.y, (b.x - a.x) * (flip ? -1 : 1))
-        }
-        func swapSide(_ j: Joint) -> Joint {
-            let s = j.rawValue
-            if s.hasPrefix("left") { return Joint(rawValue: "right" + s.dropFirst(4)) ?? j }
-            if s.hasPrefix("right") { return Joint(rawValue: "left" + s.dropFirst(5)) ?? j }
-            return j
-        }
-        let limbs = upper ? Array(Self.limbs.prefix(4)) : Self.limbs
-        var best: (CGFloat, [Joint])?
-        for flip in [false, true] {
-            var diffs: [CGFloat] = [], off: [Joint] = []
-            for (j1, j2) in limbs {
-                let b1 = flip ? swapSide(j1) : j1, b2 = flip ? swapSide(j2) : j2
-                guard let x = angle(a, j1, j2, flip: false), let y = angle(b, b1, b2, flip: flip) else { continue }
-                var d = abs(x - y)
-                if d > .pi { d = 2 * .pi - d }
-                diffs.append(d)
-                if d > .pi / 5 { off.append(j2) }
-            }
-            guard diffs.count >= 2 else { continue }
-            let score = max(0, 1 - (diffs.reduce(0, +) / CGFloat(diffs.count)) / (.pi / 2))
-            if best == nil || score > best!.0 { best = (score, off) }
-        }
-        return best.map { (score: $0.0, off: $0.1) }
-    }
-
     func items(phase: RoundPhase, progress: Double) -> [DrawItem] {
         let color = leaderID ?? -1
-        if phase == .telegraph {
-            let label = leaderID.map { "P\($0 + 1), strike a pose!" } ?? "Copy Jom Bot!"
+        switch phase {
+        case .telegraph:
+            let label = leaderID != nil ? "\(leaderName), strike a pose!" : (memory ? "Remember Jom Bot!" : "Copy Jom Bot!")
             return [.mirrorTarget(points: card, color: color, live: false, label: label)]
+        case .live:
+            if memory && !onSecond { return [.mirrorTarget(points: [:], color: color, live: true, label: "From memory!")] }
+            return [.mirrorTarget(points: card, color: color, live: true, label: onSecond ? "Now this one!" : "Copy this!")]
+        case .frozen:
+            return [.mirrorTarget(points: card, color: color, live: true, label: "Copy this!")]
         }
-        return [.mirrorTarget(points: card, color: color, live: true, label: "Copy this!")]
     }
 
     func judge(poses: [Int: Pose], outlines: [Int: [CGPoint]], players: [Player], settings: GameSettings) -> [Int: RoundResult] {
         var out: [Int: RoundResult] = [:]
-        var goodCopies = 0
+        var copies: [Int] = []
         for p in players where p.id != leaderID {
             guard let pose = poses[p.id] else {
                 out[p.id] = RoundResult(note: "Not seen")
@@ -458,29 +617,35 @@ final class MirrorMeMode: GameMode {
             }
             var r = RoundResult()
             r.streakEligible = true
-            guard let s = similarity(target, hu(pose)) else {
+            guard let s = PoseMatch.similarity(target, PoseMatch.hu(pose, aspect: aspect), upper: upper) else {
                 r.note = "Can't see your arms!"
                 out[p.id] = r
+                copies.append(0)
                 continue
             }
-            r.delta = Int((s.score * 6).rounded())
+            let now = grade(s.score)
             r.hitPoints = s.off.compactMap { pose[$0] }
             r.goodPoints = pose.points.filter { !s.off.contains($0.key) }.map(\.value)
-            if s.score >= 0.85 {
-                r.clean = true
-                r.bonus = 2
-                r.note = "Perfect mirror!"
+            if second != nil {
+                // Each pose is worth 5.
+                let first = grade(firstScores[p.id] ?? 0)
+                r.delta = Judge.scaled(first, outOf: 5) + Judge.scaled(now, outOf: 5)
+                r.clean = first >= 1 && now >= 1
+                r.note = r.clean ? "Both poses perfect!" : (r.delta >= 6 ? "Good double!" : "Hmm, not quite!")
             } else {
-                r.note = s.score >= 0.65 ? "Close copy!" : "Hmm, not quite!"
+                r.delta = Judge.scaled(now, outOf: 10)
+                r.clean = now >= 1
+                r.note = r.clean ? "Perfect mirror!" : (now >= 0.6 ? "Close copy!" : "Hmm, not quite!")
             }
-            if s.score >= 0.7 { goodCopies += 1 }
+            copies.append(r.delta)
             out[p.id] = r
         }
         if let id = leaderID {
+            // The leader scores the copiers' average: a pose others can copy beats a weird one.
             var r = RoundResult()
-            r.delta = goodCopies
+            r.delta = copies.isEmpty ? 0 : Int((Double(copies.reduce(0, +)) / Double(copies.count)).rounded())
             r.goodPoints = poses[id].map { Array($0.points.values) } ?? []
-            r.note = goodCopies > 0 ? "Great pose, leader!" : "Too tricky to copy!"
+            r.note = r.delta >= 6 ? "Great pose, leader!" : "Too tricky to copy!"
             out[id] = r
         }
         return out
@@ -488,8 +653,10 @@ final class MirrorMeMode: GameMode {
 
     func banner(phase: RoundPhase) -> String {
         switch phase {
-        case .telegraph: return leaderID.map { "P\($0 + 1) leads!" } ?? "Watch Jom Bot..."
-        case .live: return "COPY IT!"
+        case .telegraph:
+            if leaderID != nil { return "\(leaderName) leads!" }
+            return second != nil ? "Jom Bot's double pose!" : "Watch Jom Bot..."
+        case .live: return onSecond ? "NOW THE NEXT ONE!" : (memory ? "COPY IT FROM MEMORY!" : "COPY IT!")
         case .frozen: return "SNAP!"
         }
     }
@@ -502,66 +669,94 @@ final class PaintSplatMode: GameMode {
     private(set) var telegraphDuration = 2.5
     private(set) var liveDuration = 5.0
 
+    /// A falling paint ball: team 0 or 1, or -1 for black ink (stage 5 on), which nobody wants.
     private struct Drop { var x: CGFloat; var spawn: Double; var speed: CGFloat; var team: Int; var wobble: Double; var popAt: CGPoint? }
     private var drops: [Drop] = []
     private var radius: CGFloat = 0.05
+    private var sway: CGFloat = 0.004
     private var aspect: CGFloat = 16.0 / 9.0
+    private var delay: Double = 0
     private var teamOf: [Int: Int] = [:]
     private var heads: [Int: CGPoint] = [:]
     private var good: [Int: [CGPoint]] = [:]
-    private var bad: [Int: [CGPoint]] = [:]
-    private var liveT: Double = 0
+    private var wrong: [Int: [CGPoint]] = [:]
+    private var inked: [Int: [CGPoint]] = [:]
+    /// Stage 7 on: the colors swap partway through (seconds into the live part).
+    private var swapAt: Double?
+    private var swapped = false
 
-    static let teamColors = [Color(red: 1.0, green: 0.35, blue: 0.75), Color(red: 0.15, green: 0.7, blue: 1.0)]
-    static let teamNames = ["Pink", "Blue"]
+    static let teamColors = [Color(red: 1.0, green: 0.3, blue: 0.35), Color(red: 0.15, green: 0.6, blue: 1.0)]
+    static let teamNames = ["Red", "Blue"]
+    static let inkColor = Color(red: 0.13, green: 0.11, blue: 0.18)
+    /// The paint balls: Kenney Minigolf balls and a Pirate cannon ball for the ink (CC0).
+    static let ballArt = ["BallRed", "BallBlue"]
+    static let inkArt = "BallInk"
 
     func startRound(_ ctx: RoundContext) {
         aspect = ctx.aspect
+        delay = ctx.seenDelay
+        let i = ctx.level, r = ctx.round
         telegraphDuration = 2.4 + ctx.settings.tvDelay
-        liveDuration = 4.5 + min(1.5, Double(ctx.round) * 0.2)
-        radius = clamp(ctx.unit * 0.075, 0.035, 0.1)
+        liveDuration = 4.5 + min(1.5, Double(r) * 0.2)
+        // More, faster, smaller and wobblier drops stage by stage.
+        radius = clamp(ctx.unit * 0.075 * (1 - 0.03 * CGFloat(i)), 0.03, 0.1)
+        sway = i >= 2 ? 0.012 + 0.004 * CGFloat(i - 2) : 0.004
         teamOf = [:]
-        for (i, p) in ctx.players.sorted(by: { $0.id < $1.id }).enumerated() { teamOf[p.id] = i % 2 }
+        for (k, p) in ctx.players.sorted(by: { $0.id < $1.id }).enumerated() { teamOf[p.id] = k % 2 }
         let solo = ctx.players.count < 2
-        let count = min(18, 8 + ctx.round * 2)
+        let count = min(24, 8 + i + 2 * r)
+        let inks = i >= 4 ? min(4, (i >= 5 ? 2 : 1) + r / 2) : 0
         let live = liveDuration
-        let speedUp = ctx.hf * (1 + CGFloat(ctx.round) * 0.04)
+        let speedUp = ctx.hf * (1 + 0.05 * CGFloat(i) + 0.04 * CGFloat(r))
         drops = []
-        for _ in 0..<count {
-            let team = solo ? (Double.random(in: 0...1) < 0.6 ? 0 : 1) : Int.random(in: 0...1)
+        for k in 0..<(count + inks) {
+            let team = k >= count ? -1 : (solo ? (Double.random(in: 0...1) < 0.6 ? 0 : 1) : Int.random(in: 0...1))
             drops.append(Drop(x: CGFloat.random(in: 0.08...0.92), spawn: Double.random(in: 0...(live - 1.2)),
                               speed: CGFloat.random(in: 0.25...0.4) * speedUp, team: team,
                               wobble: Double.random(in: 0...6), popAt: nil))
         }
+        swapAt = i >= 6 ? live * Double.random(in: 0.4...0.6) : nil
+        swapped = false
         good = [:]
-        bad = [:]
+        wrong = [:]
+        inked = [:]
         heads = [:]
-        liveT = 0
     }
+
+    /// The color this player pops now (it flips when the colors swap).
+    private func team(of id: Int) -> Int { (teamOf[id] ?? 0) ^ (swapped ? 1 : 0) }
 
     private func pos(_ d: Drop, _ t: Double) -> CGPoint? {
         guard t >= d.spawn else { return nil }
         let y = -radius + d.speed * CGFloat(t - d.spawn)
         guard y < 1.1 else { return nil }
-        return CGPoint(x: d.x + CGFloat(sin(t * 2.5 + d.wobble)) * 0.01, y: y)
+        return CGPoint(x: d.x + CGFloat(sin(t * 2.5 + d.wobble)) * sway, y: y)
     }
 
     func tick(phase: RoundPhase, elapsed: Double, players: [Player]) {
         for p in players { if let h = p.pose?.head { heads[p.id] = h } }
         guard phase == .live else { return }
-        liveT = elapsed
+        if let s = swapAt, !swapped, elapsed >= s + delay {
+            swapped = true
+            SoundFX.shared.chime()
+        }
+        // Players react to what the TV shows, a moment behind.
+        let seen = elapsed - delay
         let reach: [Joint] = [.leftWrist, .rightWrist, .leftElbow, .rightElbow, .nose]
-        for i in drops.indices where drops[i].popAt == nil {
-            guard let c = pos(drops[i], elapsed) else { continue }
+        for k in drops.indices where drops[k].popAt == nil {
+            guard let c = pos(drops[k], seen) else { continue }
             for p in players {
                 guard let pose = p.pose else { continue }
                 if reach.compactMap({ pose[$0] }).contains(where: { hdist($0, c, aspect) <= radius * 1.3 }) {
-                    drops[i].popAt = c
-                    if drops[i].team == (teamOf[p.id] ?? 0) {
+                    drops[k].popAt = c
+                    if drops[k].team < 0 {
+                        inked[p.id, default: []].append(c)
+                        SoundFX.shared.hit()
+                    } else if drops[k].team == team(of: p.id) {
                         good[p.id, default: []].append(c)
                         SoundFX.shared.good()
                     } else {
-                        bad[p.id, default: []].append(c)
+                        wrong[p.id, default: []].append(c)
                         SoundFX.shared.hit()
                     }
                     break
@@ -571,21 +766,15 @@ final class PaintSplatMode: GameMode {
     }
 
     func items(phase: RoundPhase, progress: Double) -> [DrawItem] {
+        var out: [DrawItem] = []
         switch phase {
         case .telegraph:
-            // Team badges over heads, and the first blobs waiting at the top.
-            var out: [DrawItem] = []
-            for (id, h) in heads {
-                out.append(.blob(center: CGPoint(x: h.x, y: max(0.04, h.y - radius * 2.6)), radius: radius * 0.7,
-                                 team: teamOf[id] ?? 0, popped: false, ghost: false))
-            }
+            // The first drops waiting at the top.
             for d in drops where d.spawn < 0.8 {
                 out.append(.blob(center: CGPoint(x: d.x, y: radius * 1.2), radius: radius, team: d.team, popped: false, ghost: true))
             }
-            return out
         case .live, .frozen:
             let t = phase == .frozen ? liveDuration : progress * liveDuration
-            var out: [DrawItem] = []
             for d in drops {
                 if let p = d.popAt {
                     out.append(.blob(center: p, radius: radius, team: d.team, popped: true, ghost: false))
@@ -593,27 +782,31 @@ final class PaintSplatMode: GameMode {
                     out.append(.blob(center: c, radius: radius, team: d.team, popped: false, ghost: false))
                 }
             }
-            return out
         }
+        // Each player's color over their head (it changes when the colors swap).
+        for (id, h) in heads.sorted(by: { $0.key < $1.key }) {
+            out.append(.badge(center: CGPoint(x: h.x, y: max(0.04, h.y - radius * 2.6)), radius: radius * 0.75, team: team(of: id)))
+        }
+        return out
     }
 
     func judge(poses: [Int: Pose], outlines: [Int: [CGPoint]], players: [Player], settings: GameSettings) -> [Int: RoundResult] {
         var out: [Int: RoundResult] = [:]
         for p in players {
             var r = RoundResult()
-            let g = good[p.id] ?? [], b = bad[p.id] ?? []
+            let g = good[p.id] ?? [], w = wrong[p.id] ?? [], k = inked[p.id] ?? []
             r.goodPoints = g
-            r.hitPoints = b
-            r.delta = g.count * 2 - b.count
-            r.streakEligible = true
-            if b.isEmpty && g.count >= 3 {
-                r.clean = true
-                r.bonus = 3
-                r.note = "Splat-tastic!"
-            } else if g.isEmpty && b.isEmpty {
+            r.hitPoints = w + k
+            // +2 for your color, -1 for the wrong one, -2 for ink, inside 0...10.
+            r.delta = Judge.capped(g.count * 2 - w.count - k.count * 2)
+            r.streakEligible = poses[p.id] != nil || !(g.isEmpty && w.isEmpty && k.isEmpty)
+            if g.isEmpty && w.isEmpty && k.isEmpty {
                 r.note = poses[p.id] == nil ? "Not seen" : "No splats!"
+            } else if w.isEmpty && k.isEmpty {
+                r.clean = g.count >= 3
+                r.note = g.count >= 5 ? "Splat-tastic!" : "\(g.count) splats!"
             } else {
-                r.note = b.isEmpty ? "\(g.count) splats!" : "Oops, wrong color!"
+                r.note = k.isEmpty ? "Oops, wrong color!" : "Inky!"
             }
             out[p.id] = r
         }
@@ -622,8 +815,13 @@ final class PaintSplatMode: GameMode {
 
     func banner(phase: RoundPhase) -> String {
         switch phase {
-        case .telegraph: return teamOf.count >= 2 ? "Find your team color!" : "Pop the PINK ones!"
-        case .live: return "SPLAT!"
+        case .telegraph:
+            if teamOf.count >= 2 { return "Find your team color!" }
+            return "Pop the \(Self.teamNames[team(of: teamOf.keys.first ?? 0)].uppercased()) ones!"
+        case .live:
+            guard swapped else { return "SPLAT!" }
+            if teamOf.count >= 2 { return "SWAP! Pop the other color!" }
+            return "SWAP! Pop the \(Self.teamNames[team(of: teamOf.keys.first ?? 0)].uppercased()) ones!"
         case .frozen: return "SNAP!"
         }
     }
@@ -631,53 +829,102 @@ final class PaintSplatMode: GameMode {
 
 // MARK: - Hot Potato
 
+/// What gets passed around in Hot Potato, one per world: Kenney models (CC0) rendered to PNG.
+enum HotItem: Int, CaseIterable {
+    case bomb, pineapple, pumpkin, present, megaBomb
+
+    var sprite: String { ["ItemBomb", "FoodPineapple", "SpookyPumpkin", "GiftRoundA", "ItemBomb"][rawValue] }
+}
+
 final class HotPotatoMode: GameMode {
     let kind = ModeKind.hotPotato
     private(set) var telegraphDuration = 2.5
     private(set) var liveDuration = 5.0
     var hidesCountdown: Bool { true }
 
-    private var bombAt = CGPoint(x: 0.5, y: 0.15)
-    private var landed = false
-    private var lastTarget: Int?
-    private var nextHop: Double = 0
+    /// One hot potato. It hops from head to head; on sticky stages it clings to a head for a moment first.
+    private struct Potato {
+        var at: CGPoint
+        var on: Int?
+        var landedAt: Double = 0
+        var nextHop: Double = 0.3
+        var escaped = false
+    }
+    private var potatoes: [Potato] = []
     private var interval: Double = 1.0
+    private var stick: Double = 0
     private var radius: CGFloat = 0.1
     private var aspect: CGFloat = 16.0 / 9.0
+    private var delay: Double = 0
     private var fuse: Double = 1
+    private var look = HotItem.bomb
+    /// How often it landed on each player, and how often they got out from under it in time.
+    private var landings: [Int: Int] = [:]
+    private var escapes: [Int: Int] = [:]
 
     func startRound(_ ctx: RoundContext) {
         aspect = ctx.aspect
+        look = HotItem(rawValue: ctx.level / 2) ?? .bomb
+        delay = ctx.seenDelay
+        let i = Double(ctx.level), r = Double(ctx.round)
         telegraphDuration = 2.2 + ctx.settings.tvDelay
-        liveDuration = Double.random(in: 3.5...(5.0 + min(1.5, Double(ctx.round) * 0.2)))
-        interval = max(0.6, 1.1 - Double(ctx.round) * 0.05)
-        radius = clamp(ctx.unit * 0.17, 0.06, 0.25)
-        bombAt = CGPoint(x: 0.5, y: max(radius + 0.03, ctx.avgHeadY - 0.2 * ctx.hf))
-        landed = false
-        lastTarget = nil
-        nextHop = 0.3
+        // A shorter fuse from stage 3, quicker hops and a bigger blast stage by stage.
+        let fuseScale = ctx.level >= 2 ? 0.85 : 1.0
+        liveDuration = Double.random(in: 3.5...(5.0 + min(1.5, r * 0.2))) * fuseScale
+        interval = max(0.55, 1.1 - 0.06 * i - 0.03 * r)
+        stick = ctx.level >= 4 ? (ctx.level >= 5 ? 0.7 : 0.45) : 0
+        radius = clamp(ctx.unit * (0.16 + 0.008 * CGFloat(ctx.level)), 0.06, 0.3)
+        let count = ctx.level >= 6 && ctx.players.count >= 2 ? 2 : 1
+        let startY = max(radius + 0.03, ctx.avgHeadY - 0.2 * ctx.hf)
+        potatoes = (0..<count).map { k in
+            Potato(at: CGPoint(x: count == 1 ? 0.5 : 0.35 + 0.3 * CGFloat(k), y: startY), nextHop: 0.3 + 0.45 * Double(k))
+        }
         fuse = 1
+        landings = [:]
+        escapes = [:]
     }
 
     func tick(phase: RoundPhase, elapsed: Double, players: [Player]) {
         guard phase == .live else { return }
         fuse = max(0, 1 - elapsed / liveDuration)
-        // Stop hopping 0.8 s before the end, so whoever is under it has a moment to get out.
-        guard elapsed >= nextHop, elapsed < liveDuration - 0.8 else { return }
-        let candidates = players.filter { $0.pose?.head != nil }
-        guard !candidates.isEmpty else { return }
-        let pick = candidates.filter { $0.id != lastTarget }.randomElement() ?? candidates.randomElement()!
-        if let h = pick.pose?.head {
-            bombAt = h
-            landed = true
-            lastTarget = pick.id
-            SoundFX.shared.tick()
+        var heads: [Int: CGPoint] = [:]
+        for p in players { if let h = p.pose?.head { heads[p.id] = h } }
+        for k in potatoes.indices {
+            var pot = potatoes[k]
+            // Sticky landings: it rides along on that head for a moment.
+            if let id = pot.on, elapsed < pot.landedAt + stick, let h = heads[id] { pot.at = h }
+            // Got out from under it (counted once it has stopped sticking and the TV has caught up).
+            if let id = pot.on, !pot.escaped, elapsed >= pot.landedAt + stick + delay,
+               let h = heads[id], hdist(h, pot.at, aspect) > radius * 1.1 {
+                pot.escaped = true
+                escapes[id, default: 0] += 1
+            }
+            // No new hops near the end, so whoever is under it has a moment to get out.
+            if elapsed >= pot.nextHop && elapsed < liveDuration - (0.8 + stick + delay) {
+                let taken = Set(potatoes.indices.filter { $0 != k }.compactMap { potatoes[$0].on })
+                let candidates = players.filter { heads[$0.id] != nil && !taken.contains($0.id) }
+                // It lands on whoever has had it least, so everyone gets their turn.
+                let fewest = candidates.map { landings[$0.id] ?? 0 }.min() ?? 0
+                let pool = candidates.filter { (landings[$0.id] ?? 0) == fewest && ($0.id != pot.on || candidates.count == 1) }
+                if let pick = (pool.isEmpty ? candidates : pool).randomElement(), let h = heads[pick.id] {
+                    pot.at = h
+                    pot.on = pick.id
+                    pot.landedAt = elapsed
+                    pot.escaped = false
+                    landings[pick.id, default: 0] += 1
+                    SoundFX.shared.tick()
+                }
+                pot.nextHop = elapsed + interval * Double.random(in: 0.8...1.2)
+            }
+            potatoes[k] = pot
         }
-        nextHop = elapsed + interval * Double.random(in: 0.8...1.2)
     }
 
     func items(phase: RoundPhase, progress: Double) -> [DrawItem] {
-        [.bomb(center: bombAt, radius: radius, fuse: phase == .telegraph ? 1 : (phase == .frozen ? 0 : fuse), landed: landed && phase != .telegraph)]
+        potatoes.map { pot -> DrawItem in
+            .bomb(center: pot.at, radius: radius, fuse: phase == .telegraph ? 1 : (phase == .frozen ? 0 : fuse),
+                  landed: pot.on != nil && phase != .telegraph, look: look.rawValue)
+        }
     }
 
     func judge(poses: [Int: Pose], outlines: [Int: [CGPoint]], players: [Player], settings: GameSettings) -> [Int: RoundResult] {
@@ -689,15 +936,19 @@ final class HotPotatoMode: GameMode {
             }
             var r = RoundResult()
             r.streakEligible = true
-            if hdist(head, bombAt, aspect) <= radius * 1.1 {
-                r.delta = -3
+            let boom = potatoes.contains { hdist(head, $0.at, aspect) <= radius * 1.1 }
+            // 7 for being clear at the boom, 3 for getting out from under it each time it landed on you.
+            let landed = landings[p.id] ?? 0, got = min(landed, escapes[p.id] ?? 0)
+            let escapePoints = landed == 0 ? 3 : Int((3 * Double(got) / Double(landed)).rounded())
+            r.delta = (boom ? 0 : 7) + escapePoints
+            r.clean = !boom && got == landed
+            if boom {
                 r.lostLife = true
                 r.hitPoints = BodyPart.head.joints.compactMap { pose[$0] }
                 r.note = "BOOM!"
             } else {
-                r.delta = 2
-                r.clean = true
-                r.note = "Phew, safe!"
+                r.goodPoints = [head]
+                r.note = landed > 0 && got == landed ? "Slippery! Safe!" : "Phew, safe!"
             }
             out[p.id] = r
         }
@@ -706,8 +957,8 @@ final class HotPotatoMode: GameMode {
 
     func banner(phase: RoundPhase) -> String {
         switch phase {
-        case .telegraph: return "The fuse is lit..."
-        case .live: return "PASS THE POTATO!"
+        case .telegraph: return potatoes.count > 1 ? "Two fuses are lit..." : "The fuse is lit..."
+        case .live: return stick > 0 ? "IT'S STICKY! GET OUT!" : "GET OUT FROM UNDER IT!"
         case .frozen: return "BOOM!"
         }
     }
@@ -735,117 +986,186 @@ final class RubberBandMode: GameMode {
         }
         var name: String {
             switch self {
-            case .ankle: return "ankle"
-            case .shin: return "shin"
-            case .knee: return "knee"
-            case .head: return "head"
-            case .shoulder: return "shoulder"
+            case .ankle: return "Ankle"
+            case .shin: return "Shin"
+            case .knee: return "Knee"
+            case .head: return "Head"
+            case .shoulder: return "Shoulder"
             }
         }
     }
 
+    /// One sweep of the knot across the screen. Most rounds have one; "Jump, then duck!" rounds have two.
+    private struct Pass { let level: Level; let leftToRight: Bool; let start: Double; let span: Double; let y: CGFloat }
     private struct Ref { let foot: CGFloat; let nose: CGFloat; let h: CGFloat }
-    private enum Status { case waiting, cleared, caught }
-    private var level = Level.ankle
+    /// One player's try at one pass: the best clearance so far (1 = just enough) and, once the knot has gone
+    /// by, whether they made it.
+    private struct Try { var best: CGFloat = 0; var result: Bool?; var caught: [CGPoint] = [] }
+    private var passes: [Pass] = []
     private var refs: [Int: Ref] = [:]
-    private var status: [Int: Status] = [:]
-    private var caughtAt: [Int: [CGPoint]] = [:]
-    private var bandY: CGFloat = 0.85
-    private var leftToRight = true
+    private var tries: [Int: [Try]] = [:]
     private var delay: Double = 0
+    /// Stage 7 on: the band bobs up and down by this much (body heights).
+    private var wiggle: CGFloat = 0
+    private var avgH: CGFloat = 0.6
     private var knotX: CGFloat = 0
+    private var current = 0
     private var aspect: CGFloat = 16.0 / 9.0
+    private var look = 0
+
+    /// The band heights a stage uses. Tabletop players sit, so they only duck.
+    private static func levels(stage i: Int, upper: Bool) -> [Level] {
+        if upper { return i < 3 ? [.head] : (i < 8 ? [.head, .shoulder] : [.shoulder]) }
+        switch i {
+        case 0, 1: return [.ankle, .head]
+        case 2: return [.ankle, .shin, .head]
+        case 3, 4: return [.shin, .head, .shoulder]
+        case 5, 6, 7: return [.shin, .knee, .head, .shoulder]
+        default: return [.knee, .shoulder]
+        }
+    }
 
     func startRound(_ ctx: RoundContext) {
         aspect = ctx.aspect
-        let seq: [Level] = ctx.upperBody ? [.head, .head, .shoulder, .head, .shoulder] : [.ankle, .head, .shin, .shoulder, .knee, .head]
-        level = seq[ctx.round % seq.count]
-        delay = ctx.settings.tabletop ? 0 : ctx.settings.tvDelay
-        telegraphDuration = 2.6 + delay
-        liveDuration = max(2.2, 3.2 - Double(ctx.round) * 0.08) + delay
-        leftToRight = ctx.round % 2 == 0
+        look = ctx.level / 2
+        let i = ctx.level, r = ctx.round
+        delay = ctx.seenDelay
+        telegraphDuration = max(2.0, 2.6 - 0.04 * Double(i)) + delay
+        let span = max(1.6, 3.0 - 0.1 * Double(i) - 0.05 * Double(r))
+        let pool = Self.levels(stage: i, upper: ctx.upperBody)
+        let lows = pool.filter(\.low), highs = pool.filter { !$0.low }
+        // "Jump, then duck!" from stage 5: every other round at first, every round from stage 8.
+        let double = i >= 4 && (r % 2 == 1 || i >= 7) && !highs.isEmpty
+        var levels: [Level] = [pool[r % pool.count]]
+        if double {
+            levels = lows.isEmpty ? [highs[0], highs[highs.count - 1]] : [lows.randomElement() ?? .ankle, highs.randomElement() ?? .head]
+        }
         refs = [:]
-        status = [:]
-        caughtAt = [:]
-        knotX = leftToRight ? 0 : 1
-        var ys: [CGFloat] = []
+        var hs: [CGFloat] = []
         for p in ctx.players {
             guard let pose = p.pose else { continue }
             let h = Judge.bodyHeight(pose, aspect: aspect, fallback: ctx.unit)
             let foot = pose.footY ?? min(0.98, (pose.head?.y ?? 0.3) + h * 0.95)
             let nose = pose.head?.y ?? 0.3
             refs[p.id] = Ref(foot: foot, nose: nose, h: h)
-            status[p.id] = .waiting
-            ys.append(level.low ? foot - h * level.need * 1.4 : nose + h * level.need - h * 0.03)
+            hs.append(h)
         }
-        bandY = ys.isEmpty ? (level.low ? 0.85 : 0.3) : ys.reduce(0, +) / CGFloat(ys.count)
+        avgH = hs.isEmpty ? ctx.unit : hs.reduce(0, +) / CGFloat(hs.count)
+        let ltr = r % 2 == 0
+        passes = levels.enumerated().map { k, lv in
+            Pass(level: lv, leftToRight: k % 2 == 0 ? ltr : !ltr, start: Double(k) * span, span: span, y: bandY(lv))
+        }
+        liveDuration = span * Double(passes.count) + delay
+        wiggle = i >= 6 ? 0.03 + 0.005 * CGFloat(i - 6) : 0
+        tries = [:]
+        for id in refs.keys { tries[id] = Array(repeating: Try(), count: passes.count) }
+        knotX = ltr ? 0 : 1
+        current = 0
     }
 
-    private func clears(_ pose: Pose, _ ref: Ref) -> Bool {
-        if level.low {
-            let ankles = [pose[.leftAnkle], pose[.rightAnkle]].compactMap { $0 }
-            guard let lowest = ankles.map(\.y).max() else { return false }
-            return lowest < ref.foot - ref.h * level.need
-        }
-        guard let nose = pose.head?.y else { return false }
-        return nose > ref.nose + ref.h * level.need
+    /// Where the band hangs for a height: just above the feet for jumps, just below the noses for ducks.
+    private func bandY(_ lv: Level) -> CGFloat {
+        let ys = refs.values.map { lv.low ? $0.foot - $0.h * lv.need * 1.4 : $0.nose + $0.h * lv.need - $0.h * 0.03 }
+        return ys.isEmpty ? (lv.low ? 0.85 : 0.3) : ys.reduce(0, +) / CGFloat(ys.count)
     }
 
-    private func knot(at t: Double) -> CGFloat {
-        let span = max(0.1, liveDuration - delay)
-        let x = CGFloat(min(1.1, max(-0.1, t / span * 1.2 - 0.1)))
-        return leftToRight ? x : 1 - x
+    /// How far the band has bobbed up (body heights) at time t of the live part.
+    private func bob(_ t: Double) -> CGFloat { wiggle * CGFloat(sin(t * 2 * .pi / 1.3)) }
+
+    /// How high the feet rose (jumps) or how far the nose dropped (ducks), as a share of what's needed.
+    private func clearance(_ pose: Pose, _ ref: Ref, _ lv: Level, bob: CGFloat) -> CGFloat {
+        let need = max(0.02, lv.low ? lv.need + bob : lv.need - bob)
+        if lv.low {
+            guard let lowest = [pose[.leftAnkle], pose[.rightAnkle]].compactMap({ $0?.y }).max() else { return 0 }
+            return (ref.foot - lowest) / ref.h / need
+        }
+        guard let nose = pose.head?.y else { return 0 }
+        return (nose - ref.nose) / ref.h / need
+    }
+
+    private func knot(_ p: Pass, at t: Double) -> CGFloat {
+        let x = CGFloat(min(1.1, max(-0.1, (t - p.start) / p.span * 1.2 - 0.1)))
+        return p.leftToRight ? x : 1 - x
     }
 
     func tick(phase: RoundPhase, elapsed: Double, players: [Player]) {
-        guard phase == .live else { return }
-        knotX = knot(at: elapsed)
+        guard phase == .live, !passes.isEmpty else { return }
+        current = passes.lastIndex(where: { elapsed >= $0.start }) ?? 0
+        knotX = knot(passes[current], at: elapsed)
         // Judge against where the knot was on the TV a moment ago.
-        let seen = knot(at: elapsed - delay)
-        for p in players {
-            guard status[p.id] == .waiting, let pose = p.pose, let ref = refs[p.id] else { continue }
-            let window = 0.07 / aspect + pose.bounds.width / 2
-            let d = (seen - pose.center.x) * (leftToRight ? 1 : -1)
-            if abs(d) <= window {
-                if clears(pose, ref) {
-                    status[p.id] = .cleared
-                    SoundFX.shared.good()
+        let seen = elapsed - delay
+        for (k, pass) in passes.enumerated() {
+            let kx = knot(pass, at: seen)
+            for p in players {
+                guard let pose = p.pose, let ref = refs[p.id], var t = tries[p.id]?[k], t.result == nil else { continue }
+                let window = 0.07 / aspect + pose.bounds.width / 2
+                let d = (kx - pose.center.x) * (pass.leftToRight ? 1 : -1)
+                if abs(d) <= window {
+                    let c = clearance(pose, ref, pass.level, bob: bob(seen))
+                    if c >= 1 && t.best < 1 { SoundFX.shared.good() }
+                    t.best = max(t.best, c)
+                } else if d > window {
+                    t.result = t.best >= 1
+                    if t.best < 1 {
+                        t.caught = pass.level.low ? [pose[.leftAnkle], pose[.rightAnkle]].compactMap { $0 }
+                                                  : BodyPart.head.joints.compactMap { pose[$0] }
+                    }
                 }
-            } else if d > window {
-                status[p.id] = .caught
-                caughtAt[p.id] = level.low ? [pose[.leftAnkle], pose[.rightAnkle]].compactMap { $0 } : BodyPart.head.joints.compactMap { pose[$0] }
+                tries[p.id]?[k] = t
             }
         }
     }
 
     func items(phase: RoundPhase, progress: Double) -> [DrawItem] {
-        let x: CGFloat = phase == .telegraph ? (leftToRight ? 0 : 1) : (phase == .frozen ? (leftToRight ? 1.1 : -0.1) : knotX)
-        return [.band(y: bandY, knotX: x, low: level.low, solid: phase != .telegraph)]
+        guard !passes.isEmpty else { return [] }
+        switch phase {
+        case .telegraph:
+            let p = passes[0]
+            return [.band(y: p.y, knotX: p.leftToRight ? 0 : 1, low: p.level.low, solid: false, look: look)]
+        case .live:
+            let p = passes[min(current, passes.count - 1)]
+            let lift = bob(progress * liveDuration) * avgH
+            return [.band(y: p.y - lift, knotX: knotX, low: p.level.low, solid: true, look: look)]
+        case .frozen:
+            let p = passes[passes.count - 1]
+            return [.band(y: p.y, knotX: p.leftToRight ? 1.1 : -0.1, low: p.level.low, solid: true, look: look)]
+        }
     }
 
     func judge(poses: [Int: Pose], outlines: [Int: [CGPoint]], players: [Player], settings: GameSettings) -> [Int: RoundResult] {
         var out: [Int: RoundResult] = [:]
         for p in players {
             var r = RoundResult()
+            guard var ts = tries[p.id], let ref = refs[p.id] else {
+                r.note = "Not seen"
+                out[p.id] = r
+                continue
+            }
             r.streakEligible = true
-            var s = status[p.id] ?? .waiting
-            if s == .waiting, let pose = poses[p.id], let ref = refs[p.id] { s = clears(pose, ref) ? .cleared : .caught }
-            switch s {
-            case .cleared:
-                r.delta = 1
-                r.bonus = 2
-                r.clean = true
-                r.goodPoints = poses[p.id].map { Array($0.points.values) } ?? []
-                r.note = level.low ? "Over it!" : "Under it!"
-            case .caught, .waiting:
-                if refs[p.id] == nil && poses[p.id] == nil {
-                    r.note = "Not seen"
-                    r.streakEligible = false
-                } else {
-                    r.delta = -2
-                    r.hitPoints = caughtAt[p.id] ?? []
-                    r.note = "Caught by the band!"
+            // A pass the knot hadn't finished is judged from the snapshot.
+            for k in ts.indices where ts[k].result == nil {
+                if let pose = poses[p.id] { ts[k].best = max(ts[k].best, clearance(pose, ref, passes[k].level, bob: 0)) }
+                ts[k].result = ts[k].best >= 1
+            }
+            // One band: cleared 8, with room to spare 10, nearly 3. Two bands: half of that each.
+            let single = ts.count == 1
+            var points = 0, cleared = 0
+            for t in ts {
+                if t.best >= 1 {
+                    cleared += 1
+                    points += t.best >= 1.5 ? (single ? 10 : 5) : (single ? 8 : 4)
+                } else if t.best >= 0.6 {
+                    points += single ? 3 : 2
                 }
+            }
+            r.delta = points
+            r.clean = cleared == ts.count
+            r.hitPoints = ts.flatMap(\.caught)
+            if r.clean {
+                r.goodPoints = poses[p.id].map { Array($0.points.values) } ?? []
+                if single { r.note = passes[0].level.low ? "Over it!" : "Under it!" } else { r.note = "Over and under!" }
+            } else {
+                r.note = ts.contains { $0.best >= 0.6 && $0.best < 1 } ? "So close!" : "Caught by the band!"
             }
             out[p.id] = r
         }
@@ -853,9 +1173,13 @@ final class RubberBandMode: GameMode {
     }
 
     func banner(phase: RoundPhase) -> String {
+        guard !passes.isEmpty else { return "" }
         switch phase {
-        case .telegraph: return level.low ? "\(level.name.capitalized) high: get ready to JUMP!" : "\(level.name.capitalized) high: get ready to DUCK!"
-        case .live: return level.low ? "JUMP!" : "DUCK!"
+        case .telegraph:
+            if passes.count > 1 { return passes[0].level.low ? "Jump, then duck!" : "Duck, then duck lower!" }
+            let lv = passes[0].level
+            return lv.low ? "\(lv.name) high: get ready to JUMP!" : "\(lv.name) high: get ready to DUCK!"
+        case .live: return passes[min(current, passes.count - 1)].level.low ? "JUMP!" : "DUCK!"
         case .frozen: return "SNAP!"
         }
     }
@@ -869,7 +1193,7 @@ final class TeamShapeMode: GameMode {
     private(set) var liveDuration = 3.5
     var needsOutlines: Bool { true }
 
-    private struct LetterShape { let name: String; let strokes: [[CGPoint]] }
+    private struct LetterShape { let name: String; let tier: Int; let strokes: [[CGPoint]] }
     private static let shapes: [LetterShape] = {
         func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x, y: y) }
         let circle = (0...24).map { i -> CGPoint in
@@ -877,15 +1201,25 @@ final class TeamShapeMode: GameMode {
             return p(0.5 + cos(a) * 0.5, 0.5 + sin(a) * 0.5)
         }
         return [
-            LetterShape(name: "T", strokes: [[p(0, 0), p(1, 0)], [p(0.5, 0), p(0.5, 1)]]),
-            LetterShape(name: "Y", strokes: [[p(0, 0), p(0.5, 0.45)], [p(1, 0), p(0.5, 0.45)], [p(0.5, 0.45), p(0.5, 1)]]),
-            LetterShape(name: "X", strokes: [[p(0, 0), p(1, 1)], [p(1, 0), p(0, 1)]]),
-            LetterShape(name: "V", strokes: [[p(0, 0), p(0.5, 1)], [p(1, 0), p(0.5, 1)]]),
-            LetterShape(name: "L", strokes: [[p(0, 0), p(0, 1)], [p(0, 1), p(1, 1)]]),
-            LetterShape(name: "H", strokes: [[p(0, 0), p(0, 1)], [p(1, 0), p(1, 1)], [p(0, 0.5), p(1, 0.5)]]),
-            LetterShape(name: "O", strokes: [circle]),
+            LetterShape(name: "T", tier: 0, strokes: [[p(0, 0), p(1, 0)], [p(0.5, 0), p(0.5, 1)]]),
+            LetterShape(name: "Y", tier: 0, strokes: [[p(0, 0), p(0.5, 0.45)], [p(1, 0), p(0.5, 0.45)], [p(0.5, 0.45), p(0.5, 1)]]),
+            LetterShape(name: "V", tier: 0, strokes: [[p(0, 0), p(0.5, 1)], [p(1, 0), p(0.5, 1)]]),
+            LetterShape(name: "L", tier: 0, strokes: [[p(0, 0), p(0, 1)], [p(0, 1), p(1, 1)]]),
+            LetterShape(name: "X", tier: 1, strokes: [[p(0, 0), p(1, 1)], [p(1, 0), p(0, 1)]]),
+            LetterShape(name: "H", tier: 1, strokes: [[p(0, 0), p(0, 1)], [p(1, 0), p(1, 1)], [p(0, 0.5), p(1, 0.5)]]),
+            LetterShape(name: "O", tier: 1, strokes: [circle]),
+            LetterShape(name: "A", tier: 2, strokes: [[p(0, 1), p(0.5, 0)], [p(0.5, 0), p(1, 1)], [p(0.22, 0.6), p(0.78, 0.6)]]),
+            LetterShape(name: "Z", tier: 2, strokes: [[p(0, 0), p(1, 0)], [p(1, 0), p(0, 1)], [p(0, 1), p(1, 1)]]),
+            LetterShape(name: "N", tier: 2, strokes: [[p(0, 1), p(0, 0)], [p(0, 0), p(1, 1)], [p(1, 1), p(1, 0)]]),
+            LetterShape(name: "M", tier: 3, strokes: [[p(0, 1), p(0, 0)], [p(0, 0), p(0.5, 0.6)], [p(0.5, 0.6), p(1, 0)], [p(1, 0), p(1, 1)]]),
+            LetterShape(name: "W", tier: 3, strokes: [[p(0, 0), p(0.25, 1)], [p(0.25, 1), p(0.5, 0.4)], [p(0.5, 0.4), p(0.75, 1)], [p(0.75, 1), p(1, 0)]]),
+            LetterShape(name: "K", tier: 3, strokes: [[p(0, 0), p(0, 1)], [p(1, 0), p(0, 0.5)], [p(0, 0.5), p(1, 1)]]),
         ]
     }()
+    /// Shapes one body can make, for solo play.
+    private static let soloShapes: Set<String> = ["T", "Y", "V", "X"]
+    /// What the dots are, one per world: Kenney models (CC0) rendered to PNG.
+    static let tokens = ["ItemCoin", "ItemJewel", "ItemStar", "ItemHeart", "ItemChest"]
 
     private var shape = TeamShapeMode.shapes[0]
     private var dots: [CGPoint] = []
@@ -893,16 +1227,21 @@ final class TeamShapeMode: GameMode {
     private var dotR: CGFloat = 0.03
     private var aspect: CGFloat = 16.0 / 9.0
     private var judged = false
+    /// Stage 5 on: how far (normalized x) the shape drifts sideways by the snapshot.
+    private var drift: CGFloat = 0
+    private var token = TeamShapeMode.tokens[0]
 
     func startRound(_ ctx: RoundContext) {
         aspect = ctx.aspect
         judged = false
+        let i = ctx.level, r = ctx.round
+        token = Self.tokens[max(0, min(4, i / 2))]
         let n = max(1, ctx.poses.count)
-        // Solo players get shapes one body can make.
-        let pool = n == 1 ? Self.shapes.filter { ["T", "Y", "X", "V"].contains($0.name) } : Self.shapes
-        shape = pool.filter { $0.name != shape.name }.randomElement() ?? pool[0]
-        telegraphDuration = 3.2 + ctx.settings.tvDelay
-        liveDuration = 3.5
+        let top = i >= 6 ? 3 : (i >= 4 ? 2 : (i >= 2 ? 1 : 0))
+        let pool = Self.shapes.filter { $0.tier <= top && (n > 1 || Self.soloShapes.contains($0.name)) && $0.name != shape.name }
+        shape = pool.randomElement() ?? Self.shapes[0]
+        telegraphDuration = max(2.4, 3.4 - 0.08 * Double(i)) + ctx.settings.tvDelay
+        liveDuration = max(2.4, 3.6 - 0.1 * Double(i) - 0.05 * Double(r))
         let u = ctx.unit
         let wHU = u * (0.55 + 0.45 * CGFloat(n - 1)), hHU = u * (ctx.upperBody ? 0.5 : 0.85)
         let xs = ctx.poses.map(\.center.x)
@@ -910,52 +1249,84 @@ final class TeamShapeMode: GameMode {
         let cy = ctx.upperBody ? ctx.avgHeadY + hHU * 0.35 : (ctx.avgHeadY + ctx.avgFootY) / 2
         let w = min(0.9, wHU / aspect), h = min(0.9, hHU)
         let origin = CGPoint(x: clamp(cx - w / 2, 0.05, 0.95 - w), y: clamp(cy - h / 2, 0.04, 0.96 - h))
-        dotR = clamp(u * 0.045, 0.015, 0.06)
-        let spacing = dotR * 2.6
+        // Smaller, closer coins stage by stage.
+        dotR = clamp(u * 0.045 * (1 - 0.03 * CGFloat(i)), 0.012, 0.06)
+        let spacing = dotR * (i >= 7 ? 2.25 : 2.6)
         dots = []
         for stroke in shape.strokes {
-            for i in 0..<(stroke.count - 1) {
-                let a = CGPoint(x: origin.x + stroke[i].x * w, y: origin.y + stroke[i].y * h)
-                let b = CGPoint(x: origin.x + stroke[i + 1].x * w, y: origin.y + stroke[i + 1].y * h)
+            for k in 0..<(stroke.count - 1) {
+                let a = CGPoint(x: origin.x + stroke[k].x * w, y: origin.y + stroke[k].y * h)
+                let b = CGPoint(x: origin.x + stroke[k + 1].x * w, y: origin.y + stroke[k + 1].y * h)
                 let steps = max(1, Int((hdist(a, b, aspect) / spacing).rounded()))
-                for k in 0...steps {
-                    let t = CGFloat(k) / CGFloat(steps)
+                for s in 0...steps {
+                    let t = CGFloat(s) / CGFloat(steps)
                     let q = CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t)
                     if !dots.contains(where: { hdist($0, q, aspect) < spacing * 0.6 }) { dots.append(q) }
                 }
             }
         }
         covered = Array(repeating: false, count: dots.count)
+        // The drifting shape: players walk along with it.
+        drift = 0
+        if i >= 4 {
+            let step = u * (0.2 + 0.03 * CGFloat(i - 4)) / max(0.2, aspect)
+            let fitsRight = origin.x + w + step <= 0.97, fitsLeft = origin.x - step >= 0.03
+            let dir: CGFloat = fitsRight && fitsLeft ? (Bool.random() ? 1 : -1) : (fitsRight ? 1 : -1)
+            drift = (fitsRight || fitsLeft) ? step * dir : 0
+        }
+    }
+
+    private func offset(_ phase: RoundPhase, _ progress: Double) -> CGFloat {
+        switch phase {
+        case .telegraph: return 0
+        case .live: return drift * CGFloat(smooth(progress / 0.75))
+        case .frozen: return drift
+        }
     }
 
     func items(phase: RoundPhase, progress: Double) -> [DrawItem] {
-        [.shapeTarget(dots: dots, covered: judged ? covered : Array(repeating: false, count: dots.count),
-                      radius: dotR, solid: phase != .telegraph, label: "Make a \(shape.name)!")]
+        let dx = offset(phase, progress)
+        return [.shapeTarget(dots: dots.map { CGPoint(x: $0.x + dx, y: $0.y) },
+                             covered: judged ? covered : Array(repeating: false, count: dots.count),
+                             radius: dotR, solid: phase != .telegraph, label: "Make a \(shape.name)!", token: token)]
     }
 
     func judge(poses: [Int: Pose], outlines: [Int: [CGPoint]], players: [Player], settings: GameSettings) -> [Int: RoundResult] {
-        let joints = poses.values.flatMap { $0.points.values }
-        let outline = outlines.values.flatMap { $0 }
-        for (i, d) in dots.enumerated() {
-            covered[i] = joints.contains { hdist($0, d, aspect) <= dotR * 2.2 } || outline.contains { hdist($0, d, aspect) <= dotR }
+        // Each dot goes to whoever covers it most closely (a joint, or the edge of their outline).
+        var owner: [Int?] = Array(repeating: nil, count: dots.count)
+        for (k, d0) in dots.enumerated() {
+            let d = CGPoint(x: d0.x + drift, y: d0.y)
+            var best = CGFloat.infinity
+            for (id, pose) in poses {
+                for j in pose.points.values {
+                    let dd = hdist(j, d, aspect)
+                    if dd <= dotR * 2.2 && dd < best { best = dd; owner[k] = id }
+                }
+                for o in outlines[id] ?? [] {
+                    let dd = hdist(o, d, aspect)
+                    if dd <= dotR && dd < best { best = dd; owner[k] = id }
+                }
+            }
+            covered[k] = owner[k] != nil
         }
         judged = true
-        let frac = dots.isEmpty ? 0 : Double(covered.filter { $0 }.count) / Double(dots.count)
+        let filled = dots.isEmpty ? 0 : CGFloat(covered.filter { $0 }.count) / CGFloat(dots.count)
+        let fairShare = CGFloat(dots.count) / CGFloat(max(1, poses.count))
         var out: [Int: RoundResult] = [:]
         for p in players {
-            var r = RoundResult()
             guard poses[p.id] != nil else {
                 out[p.id] = RoundResult(note: "Not seen")
                 continue
             }
+            var r = RoundResult()
             r.streakEligible = true
-            r.delta = Int((frac * 10).rounded())
-            r.note = "\(Int(frac * 100))% filled"
-            if frac >= 0.85 {
-                r.clean = true
-                r.bonus = 3
-                r.note = "Shape nailed!"
-            }
+            // 6 for how full the team's shape is, 4 for covering your share of it.
+            let mine = dots.indices.filter { owner[$0] == p.id }
+            let personal = min(1, CGFloat(mine.count) / max(1, fairShare))
+            r.delta = Judge.capped(Int((6 * filled + 4 * personal).rounded()))
+            r.goodPoints = mine.map { CGPoint(x: dots[$0].x + drift, y: dots[$0].y) }
+            r.clean = filled >= 0.85
+            r.note = r.clean ? "Shape nailed!" : "\(Int(filled * 100))% filled"
             out[p.id] = r
         }
         return out
@@ -963,8 +1334,8 @@ final class TeamShapeMode: GameMode {
 
     func banner(phase: RoundPhase) -> String {
         switch phase {
-        case .telegraph: return "Make a \(shape.name) together!"
-        case .live: return "HOLD THE SHAPE!"
+        case .telegraph: return drift == 0 ? "Make a \(shape.name) together!" : "Make a \(shape.name), it drifts \(drift > 0 ? "→" : "←")"
+        case .live: return drift == 0 ? "HOLD THE SHAPE!" : "MOVE WITH IT!"
         case .frozen: return "SNAP!"
         }
     }
@@ -978,41 +1349,49 @@ final class RhythmDodgeMode: GameMode {
     private(set) var liveDuration = 5.0
     var hidesCountdown: Bool { true }
 
+    /// What slams down, one per world: Kenney models (CC0) rendered to PNG.
+    static let crates = ["ItemCrate", "ItemCrateStrong", "GiftCubeB", "IceBlock", "SpaceBarrel"]
+
+    /// One slam: when it lands (in beats; x.5 is off the beat) and which lanes it fills.
+    private struct Slam { let at: Double; let lanes: [Int] }
     private let beatsPerRound = 8
     private var beat: Double = 0.6
     private var delay: Double = 0
     private var lanes: [CGRect] = []
-    /// For each beat (1...8), the lanes that slam.
-    private var pattern: [[Int]] = []
+    private var slams: [Slam] = []
     private var lastSound = -1
-    private var judgedBeats = 0
+    private var judged = 0
     private var clean: [Int: Int] = [:]
     private var misses: [Int: Int] = [:]
     private var combo: [Int: Int] = [:]
     private var hitAt: [Int: [CGPoint]] = [:]
     private var upper = false
+    private var crate = RhythmDodgeMode.crates[0]
 
     func startRound(_ ctx: RoundContext) {
         upper = ctx.upperBody
-        let bpm = min(140, 96 + Double(ctx.round) * 6)
+        let i = ctx.level, r = ctx.round
+        crate = Self.crates[max(0, min(4, i / 2))]
+        let bpm = min(150, 92 + 6 * Double(i) + 4 * Double(r))
         beat = 60 / bpm
-        delay = ctx.settings.tabletop ? 0 : ctx.settings.tvDelay
+        delay = ctx.seenDelay
         telegraphDuration = beat * 4
         liveDuration = beat * Double(beatsPerRound) + delay + 0.25
         let (top, bottom) = ctx.playArea
-        let n = ctx.players.count >= 3 ? 4 : 3
+        let n = i >= 5 || ctx.players.count >= 3 ? 4 : 3
         let w = 0.94 / CGFloat(n)
         lanes = (0..<n).map { CGRect(x: 0.03 + CGFloat($0) * w, y: top, width: w, height: bottom - top) }
-        pattern = (0..<beatsPerRound).map { _ in
-            let first = Int.random(in: 0..<n)
-            if ctx.round >= 2 && Double.random(in: 0...1) < 0.35 {
-                let second = (first + Int.random(in: 1..<n)) % n
-                return [first, second]
-            }
-            return [first]
+        // Doubles from stage 3, off-beat slams from stage 7, triples (with four lanes) from stage 8.
+        slams = (1...beatsPerRound).map { k in
+            var at = Double(k)
+            if i >= 6 && k >= 2 && Double.random(in: 0..<1) < 0.3 { at -= 0.5 }
+            var count = 1
+            if i >= 2 && Double.random(in: 0..<1) < min(0.6, 0.3 + 0.05 * Double(i - 2)) { count = 2 }
+            if i >= 7 && n == 4 && Double.random(in: 0..<1) < 0.25 { count = 3 }
+            return Slam(at: at, lanes: Array((0..<n).shuffled().prefix(min(count, n - 1))))
         }
         lastSound = -1
-        judgedBeats = 0
+        judged = 0
         clean = [:]
         misses = [:]
         combo = [:]
@@ -1035,9 +1414,9 @@ final class RhythmDodgeMode: GameMode {
                 SoundFX.shared.beat(accent: (k - 1) % 4 == 0)
             }
             // Judge each landing when players see it land on the TV.
-            while judgedBeats < beatsPerRound && elapsed >= Double(judgedBeats + 1) * beat + delay {
-                let zones = pattern[judgedBeats].map { lanes[$0].insetBy(dx: 0.01, dy: 0) }
-                let parts = BodyPart.scored(upperBodyOnly: upper)
+            let parts = BodyPart.scored(upperBodyOnly: upper)
+            while judged < slams.count && elapsed >= slams[judged].at * beat + delay {
+                let zones = slams[judged].lanes.map { lanes[$0].insetBy(dx: 0.01, dy: 0) }
                 for p in players {
                     guard let pose = p.pose else { continue }
                     let hit = Judge.partsHit(pose, parts: parts) { pt in zones.contains { $0.contains(pt) } }
@@ -1050,7 +1429,7 @@ final class RhythmDodgeMode: GameMode {
                         hitAt[p.id] = Judge.points(hit, pose)
                     }
                 }
-                judgedBeats += 1
+                judged += 1
             }
         case .frozen:
             break
@@ -1059,22 +1438,18 @@ final class RhythmDodgeMode: GameMode {
 
     func items(phase: RoundPhase, progress: Double) -> [DrawItem] {
         if phase == .telegraph {
-            // Show the first beat's warning during the count-in.
-            var first: [DrawItem] = []
-            for l in pattern.first ?? [] {
-                first.append(.slam(lanes[l], warn: true, alpha: 0.25 + 0.5 * progress, hue: 0))
-            }
-            return first
+            // The first slam's warning during the count-in.
+            return (slams.first?.lanes ?? []).map { .slam(lanes[$0], warn: true, alpha: 0.25 + 0.5 * progress, crate: crate) }
         }
         let t = phase == .frozen ? Double(beatsPerRound) * beat : progress * liveDuration
         var out: [DrawItem] = []
-        for (i, lanesNow) in pattern.enumerated() {
-            let land = Double(i + 1) * beat
-            for l in lanesNow {
+        for s in slams {
+            let land = s.at * beat
+            for l in s.lanes {
                 if t >= land - beat && t < land {
-                    out.append(.slam(lanes[l], warn: true, alpha: 0.3 + 0.6 * (t - (land - beat)) / beat, hue: i % 3))
+                    out.append(.slam(lanes[l], warn: true, alpha: 0.3 + 0.6 * (t - (land - beat)) / beat, crate: crate))
                 } else if t >= land && t <= land + beat * 0.45 {
-                    out.append(.slam(lanes[l], warn: false, alpha: 1, hue: i % 3))
+                    out.append(.slam(lanes[l], warn: false, alpha: 1, crate: crate))
                 }
             }
         }
@@ -1093,15 +1468,11 @@ final class RhythmDodgeMode: GameMode {
                 continue
             }
             r.streakEligible = true
-            r.delta = c
+            // +1 for every slam dodged (8 a round), +2 for dodging them all.
+            r.delta = Judge.capped(c + (m == 0 ? 2 : 0))
             r.hitPoints = hitAt[p.id] ?? []
-            if m == 0 {
-                r.clean = true
-                r.bonus = 5
-                r.note = "Full combo!"
-            } else {
-                r.note = "\(c)/\(c + m) beats"
-            }
+            r.clean = m == 0
+            r.note = m == 0 ? "Full combo!" : "\(c)/\(c + m) beats"
             out[p.id] = r
         }
         return out
@@ -1118,22 +1489,35 @@ final class RhythmDodgeMode: GameMode {
 
 // MARK: - Boss Battle
 
+/// The boss of each world: Kenney models (CC0) rendered to PNG.
+enum BossLook: Int, CaseIterable {
+    case ghost, skeleton, zombie, vampire, alien
+
+    var sprite: String { ["SpookyGhost", "SpookySkeleton", "SpookyZombie", "SpookyVampire", "SpaceAlien"][rawValue] }
+    var name: String { ["Ghost", "Skeleton", "Zombie", "Vampire", "Alien"][rawValue] }
+}
+
 final class BossBattleMode: GameMode {
     let kind = ModeKind.bossBattle
     private(set) var telegraphDuration = 2.8
     private(set) var liveDuration = 4.0
 
-    private struct WeakSpot { var center: CGPoint; var hitBy: Int? }
+    /// A weak spot to punch. From stage 5 it circles around `center`.
+    private struct WeakSpot { var center: CGPoint; var orbit: CGFloat; var spin: Double; var phase: Double; var hitBy: Int?; var hitAt: CGPoint? }
     private var hp: Double = 10
     private var maxHP: Double = 10
-    private var level = 0
+    private var bossNumber = 0
+    private var look = BossLook.ghost
     private var bossAt = CGPoint(x: 0.5, y: 0.15)
     private var bossSize: CGFloat = 0.25
     private var spots: [WeakSpot] = []
     private var weakR: CGFloat = 0.04
+    /// Slam zones where they start, and how far each one slides by the snapshot (stage 7 on).
     private var zones: [CGRect] = []
+    private var slides: [CGFloat] = []
     private var hurtUntil: Double = 0
     private var liveT: Double = 0
+    private var delay: Double = 0
     private var aspect: CGFloat = 16.0 / 9.0
     private var upper = false
     private var defeatedThisRound = false
@@ -1141,56 +1525,88 @@ final class BossBattleMode: GameMode {
     func startRound(_ ctx: RoundContext) {
         aspect = ctx.aspect
         upper = ctx.upperBody
+        delay = ctx.seenDelay
         defeatedThisRound = false
-        if ctx.round == 0 {
-            maxHP = Double(max(1, ctx.players.count)) * 2.0 * Double(max(3, ctx.roundsInMode)) * 0.6
+        let i = ctx.level, r = ctx.round
+        look = BossLook(rawValue: max(0, min(4, i / 2))) ?? .ghost
+        if r == 0 {
+            // Tougher bosses stage by stage: 15% more health each stage.
+            maxHP = Double(max(1, ctx.players.count)) * 2.0 * Double(max(3, ctx.roundsInMode)) * 0.6 * (1 + 0.15 * Double(i))
             hp = maxHP
-            level = 0
+            bossNumber = 0
         }
-        telegraphDuration = 2.6 + ctx.settings.tvDelay
-        liveDuration = max(3.0, 4.0 - Double(ctx.round) * 0.1)
+        telegraphDuration = max(2.0, 2.6 - 0.04 * Double(i)) + ctx.settings.tvDelay
+        liveDuration = max(2.6, 4.0 - 0.1 * Double(i) - 0.08 * Double(r))
         let u = ctx.unit
         let (top, bottom) = ctx.playArea
-        bossSize = clamp(u * 0.42, 0.12, 0.32)
+        bossSize = clamp(u * (0.42 + (i >= 7 ? 0.08 : 0)), 0.12, 0.36)
         bossAt = CGPoint(x: 0.5, y: max(bossSize / 2 + 0.02, top - bossSize * 0.2))
-        weakR = clamp(u * 0.06, 0.025, 0.07)
-        // Weak points within arm's reach of each player.
+        weakR = clamp(u * 0.06 * (i >= 5 ? 1 - 0.05 * CGFloat(i - 4) : 1), 0.02, 0.07)
+        // Weak spots within arm's reach of each player; from stage 5 they circle.
         spots = []
         let poses = ctx.poses
-        let count = 2 + min(2, max(0, poses.count - 1)) + ctx.round / 3
-        for i in 0..<count {
-            let anchor = poses.isEmpty ? nil : poses[i % poses.count]
+        let count = 2 + min(2, max(0, poses.count - 1)) + r / 3 + (i >= 7 ? 1 : 0)
+        let orbit = i >= 4 ? u * (0.05 + 0.006 * CGFloat(i - 4)) : 0
+        for k in 0..<count {
+            let anchor = poses.isEmpty ? nil : poses[k % poses.count]
             let base = anchor?.shoulderMid ?? CGPoint(x: CGFloat.random(in: 0.25...0.75), y: (top + bottom) / 2)
             let a = CGFloat.random(in: (.pi * 1.1)...(.pi * 1.9))  // Upward half circle.
             let d = u * CGFloat.random(in: 0.3...0.45)
-            spots.append(WeakSpot(center: CGPoint(x: clamp(base.x + cos(a) * d / aspect, 0.06, 0.94), y: clamp(base.y + sin(a) * d, top, bottom - 0.05)), hitBy: nil))
+            let c = CGPoint(x: clamp(base.x + cos(a) * d / aspect, 0.06, 0.94), y: clamp(base.y + sin(a) * d, top, bottom - 0.05))
+            spots.append(WeakSpot(center: c, orbit: orbit, spin: Double.random(in: 1.6...2.6) * (Bool.random() ? 1 : -1),
+                                  phase: Double.random(in: 0...6), hitBy: nil, hitAt: nil))
         }
-        // Slam zones: columns, leaving room to dodge.
-        let n = min(3, 1 + ctx.round / 2)
+        // Slam zones: columns, leaving room to dodge. More of them stage by stage; sliding from stage 7.
+        let n = min(3, 1 + r / 2 + i / 4)
         let w = clamp(u * 0.35 / aspect, 0.1, 0.28)
         zones = []
         for _ in 0..<n {
             for _ in 0..<10 {
-                let r = CGRect(x: CGFloat.random(in: 0.02...(0.98 - w)), y: top, width: w, height: bottom - top)
-                if !zones.contains(where: { $0.insetBy(dx: -0.03, dy: 0).intersects(r) }) {
-                    zones.append(r)
+                let z = CGRect(x: CGFloat.random(in: 0.02...(0.98 - w)), y: top, width: w, height: bottom - top)
+                if !zones.contains(where: { $0.insetBy(dx: -0.03, dy: 0).intersects(z) }) {
+                    zones.append(z)
                     break
                 }
             }
         }
+        slides = zones.map { z -> CGFloat in
+            guard i >= 6 else { return 0 }
+            let step = (0.12 + 0.015 * CGFloat(i - 6)) * ctx.wf
+            let fitsRight = z.maxX + step <= 0.98, fitsLeft = z.minX - step >= 0.02
+            return fitsRight && fitsLeft ? (Bool.random() ? step : -step) : (fitsRight ? step : (fitsLeft ? -step : 0))
+        }
         hurtUntil = 0
         liveT = 0
+    }
+
+    private func spotAt(_ s: WeakSpot, _ t: Double) -> CGPoint {
+        guard s.orbit > 0 else { return s.center }
+        let a = s.spin * t + s.phase
+        return CGPoint(x: s.center.x + CGFloat(cos(a)) * s.orbit / aspect, y: s.center.y + CGFloat(sin(a)) * s.orbit)
+    }
+
+    private func zone(_ k: Int, _ phase: RoundPhase, _ progress: Double) -> CGRect {
+        let f: CGFloat
+        switch phase {
+        case .telegraph: f = 0
+        case .live: f = CGFloat(smooth(progress / 0.8))
+        case .frozen: f = 1
+        }
+        return zones[k].offsetBy(dx: slides[k] * f, dy: 0)
     }
 
     func tick(phase: RoundPhase, elapsed: Double, players: [Player]) {
         guard phase == .live else { return }
         liveT = elapsed
         let fists: [Joint] = [.leftWrist, .rightWrist, .leftElbow, .rightElbow]
-        for i in spots.indices where spots[i].hitBy == nil {
+        let seen = max(0, elapsed - delay)
+        for k in spots.indices where spots[k].hitBy == nil {
+            let c = spotAt(spots[k], seen)
             for p in players {
                 guard let pose = p.pose else { continue }
-                if fists.compactMap({ pose[$0] }).contains(where: { hdist($0, spots[i].center, aspect) <= weakR * 1.4 }) {
-                    spots[i].hitBy = p.id
+                if fists.compactMap({ pose[$0] }).contains(where: { hdist($0, c, aspect) <= weakR * 1.4 }) {
+                    spots[k].hitBy = p.id
+                    spots[k].hitAt = c
                     hp = max(0, hp - 1)
                     hurtUntil = elapsed + 0.4
                     SoundFX.shared.good()
@@ -1201,16 +1617,18 @@ final class BossBattleMode: GameMode {
     }
 
     func items(phase: RoundPhase, progress: Double) -> [DrawItem] {
-        var out: [DrawItem] = [.boss(center: bossAt, size: bossSize, hp: maxHP > 0 ? hp / maxHP : 0, level: level,
-                                     hurt: phase == .live && liveT < hurtUntil)]
-        for w in spots {
-            out.append(.weakPoint(center: w.center, radius: weakR, hit: w.hitBy != nil, solid: phase != .telegraph))
+        var out: [DrawItem] = [.boss(center: bossAt, size: bossSize, hp: maxHP > 0 ? hp / maxHP : 0, level: bossNumber,
+                                     hurt: phase == .live && liveT < hurtUntil, sprite: look.sprite)]
+        let t = phase == .live ? progress * liveDuration : (phase == .frozen ? liveDuration : 0)
+        for s in spots {
+            out.append(.weakPoint(center: s.hitAt ?? spotAt(s, t), radius: weakR, hit: s.hitBy != nil, solid: phase != .telegraph))
         }
-        for z in zones {
+        for k in zones.indices {
+            let z = zone(k, phase, progress)
             switch phase {
-            case .telegraph: out.append(.slam(z, warn: true, alpha: 0.25 + 0.3 * progress, hue: 0))
-            case .live: out.append(.slam(z, warn: true, alpha: 0.4 + 0.5 * progress, hue: 0))
-            case .frozen: out.append(.slam(z, warn: false, alpha: 1, hue: 0))
+            case .telegraph: out.append(.slam(z, warn: true, alpha: 0.25 + 0.3 * progress, crate: nil))
+            case .live: out.append(.slam(z, warn: true, alpha: 0.4 + 0.5 * progress, crate: nil))
+            case .frozen: out.append(.slam(z, warn: false, alpha: 1, crate: nil))
             }
         }
         return out
@@ -1218,25 +1636,27 @@ final class BossBattleMode: GameMode {
 
     func judge(poses: [Int: Pose], outlines: [Int: [CGPoint]], players: [Player], settings: GameSettings) -> [Int: RoundResult] {
         let parts = BodyPart.scored(upperBodyOnly: upper)
+        let finals = zones.indices.map { zone($0, .frozen, 1) }
         let beaten = hp <= 0
         var out: [Int: RoundResult] = [:]
         for p in players {
             var r = RoundResult()
             let hits = spots.filter { $0.hitBy == p.id }
-            r.goodPoints = hits.map(\.center)
+            r.goodPoints = hits.compactMap(\.hitAt)
+            // Up to 3 weak spots at +2, and 4 for dodging the slam (body parts cost a share, like every dodge).
+            let punch = min(3, hits.count) * 2
             guard let pose = poses[p.id] else {
-                r.delta = hits.count * 2
+                r.delta = punch
                 r.note = "Not seen"
                 out[p.id] = r
                 continue
             }
-            let bonk = Judge.partsHit(pose, parts: parts) { pt in zones.contains { $0.contains(pt) } }
+            let bonk = Judge.partsHit(pose, parts: parts) { pt in finals.contains { $0.contains(pt) } }
             r.streakEligible = true
             r.hitPoints = Judge.points(bonk, pose)
-            r.delta = hits.count * 2 - Judge.penalty(bonk)
-            r.clean = bonk.isEmpty
+            r.delta = punch + Judge.dodgePoints(bonk, outOf: 4)
+            r.clean = bonk.isEmpty && !hits.isEmpty
             if beaten {
-                r.bonus = 5
                 r.note = "Boss down!"
             } else if !bonk.isEmpty {
                 r.note = "Slammed!"
@@ -1248,7 +1668,7 @@ final class BossBattleMode: GameMode {
         if beaten && !defeatedThisRound {
             // A tougher boss steps in.
             defeatedThisRound = true
-            level += 1
+            bossNumber += 1
             maxHP *= 1.4
             hp = maxHP
         }
@@ -1257,7 +1677,7 @@ final class BossBattleMode: GameMode {
 
     func banner(phase: RoundPhase) -> String {
         switch phase {
-        case .telegraph: return level == 0 ? "The boss is charging up!" : "Boss level \(level + 1)!"
+        case .telegraph: return bossNumber == 0 ? "The \(look.name) is charging up!" : "\(look.name) boss \(bossNumber + 1)!"
         case .live: return "PUNCH THE WEAK SPOTS!"
         case .frozen: return "SLAM!"
         }

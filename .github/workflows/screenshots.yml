@@ -153,8 +153,9 @@ jobs:
           path: shots/
 
   xcode27:
-    # Compile check with the IPA build's runner and Xcode (no screenshots, no IPA).
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[shots]')
+    # Compile check with the IPA build's runner and Xcode (no screenshots, no IPA). A commit message with
+    # [compile] runs only this job (about 2 minutes), for a quick check while working.
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[shots]') || contains(github.event.head_commit.message, '[compile]')
     runs-on: xcode-27
     timeout-minutes: 30
     steps:

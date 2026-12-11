@@ -292,6 +292,9 @@ final class GameEngine: ObservableObject {
         case .live:
             mode.tick(phase: .live, elapsed: elapsed, players: activePlayers)
             items = mode.items(phase: .live, progress: progress)
+            // Some games change their call mid-round ("SWAP!", "DUCK!").
+            let call = mode.banner(phase: .live)
+            if call != banner { banner = call }
             let remaining = Int(ceil(phaseDuration - elapsed))
             if remaining != lastTickSecond && remaining <= 3 && remaining > 0 {
                 lastTickSecond = remaining
@@ -332,9 +335,9 @@ final class GameEngine: ObservableObject {
     /// Each game's background track. Rhythm Dodge has none during play: its beat is the music.
     private static func gameTrack(_ kind: ModeKind) -> Music.Track? {
         switch kind {
-        case .boxDodge, .holeInWall, .hotPotato, .mirrorMe: return .factory
-        case .paintSplat, .teamShape, .funnyFaces, .statueTag: return .house
-        case .laserGrid, .rubberBand: return .awake
+        case .boxDodge, .holeInWall, .hotPotato, .mirrorMe, .rocketPump: return .factory
+        case .paintSplat, .teamShape, .funnyFaces, .statueTag, .popUpPals: return .house
+        case .laserGrid, .rubberBand, .superSave: return .awake
         case .bossBattle: return .boss
         case .rhythmDodge: return nil
         }
@@ -751,7 +754,8 @@ final class GameEngine: ObservableObject {
     /// Games that add points or keep per-player reference poses during the round, keyed by player slot. A
     /// mid-round swap would mix those up (Statue Tag would call both players "Wobbly!"), so these games only
     /// fix swaps between rounds. Stopgap until the modes can swap their own per-player state.
-    private static let scoresAsItGoes: Set<ModeKind> = [.paintSplat, .rhythmDodge, .bossBattle, .rubberBand, .statueTag]
+    private static let scoresAsItGoes: Set<ModeKind> = [.paintSplat, .rhythmDodge, .bossBattle, .rubberBand, .statueTag,
+                                                         .hotPotato, .mirrorMe, .superSave, .popUpPals, .rocketPump]
     private var identityBusy = false
 
     /// Each playing person's face references: their profile's signatures plus faces seen this session.
@@ -1050,13 +1054,16 @@ final class GameEngine: ObservableObject {
     @Published private(set) var menuOwner: Int?
     /// The hand pointer wears the main player's own color.
     var pointerColor: Color { players.first { $0.id == menuOwner }?.color ?? .white }
-    /// Game picker, or the stage picker for Box Dodge.
+    /// Game picker, or a game's stage picker (every game has 10 stages, see Stages.swift).
     @Published private(set) var showingStages = false
+    /// The game whose stages are showing.
+    @Published private(set) var stagesFor: ModeKind = .boxDodge
     /// Which page of the game menu is showing (see MenuPages).
     @Published private(set) var menuPage = 0
     /// The game screen is taller than it is wide (tabletop mode held upright). Set by the game view.
     @Published var portraitLayout = false
-    @Published private(set) var stage: BoxStage = .jellyPark
+    /// The stage being played (or last played). Party games use each game's first stage without stars.
+    @Published private(set) var stage = GameStage(kind: .boxDodge, index: 0)
     private var menuHoverStart: Double = 0
     private var ownerActiveAt: Double = 0
     private var smoothCursor: CGPoint?
@@ -1086,8 +1093,9 @@ final class GameEngine: ObservableObject {
         smoothCursor = nil
     }
 
-    func openStages() {
+    func openStages(_ kind: ModeKind) {
         if phase != .setup { openMenu() }
+        stagesFor = kind
         showingStages = true
         menuPage = 0
         menuHover = nil
@@ -1105,10 +1113,10 @@ final class GameEngine: ObservableObject {
         pointerNeedsRelease = true
     }
 
-    func pick(stage: BoxStage) {
+    func pick(stage: GameStage) {
         guard someoneHere() else { return }
         self.stage = stage
-        startMatch(.boxDodge)
+        startMatch(stage.kind)
     }
 
     /// The left and right arrows: other pages of games, or back out of the stage list.
@@ -1130,8 +1138,8 @@ final class GameEngine: ObservableObject {
         menuHoverProgress = 0
     }
 
-    /// Everything on the current list (games, or Dodge & Grab's stages), across all pages.
-    var menuTotal: Int { showingStages ? BoxStage.allCases.count : MenuPages.all.count }
+    /// Everything on the current list (games, or a game's stages), across all pages.
+    var menuTotal: Int { showingStages ? GameStage.count : MenuPages.all.count }
     /// What's on the current page, as indexes into that list.
     var menuRange: Range<Int> { MenuPages.range(menuPage, total: menuTotal, portrait: portraitLayout) }
     private var menuCount: Int { menuRange.count }
@@ -1140,8 +1148,8 @@ final class GameEngine: ObservableObject {
         SoundFX.shared.good()
         let i = menuRange.lowerBound + idx
         if showingStages {
-            guard i < BoxStage.allCases.count else { return }
-            pick(stage: BoxStage.allCases[i])
+            guard i < GameStage.count else { return }
+            pick(stage: GameStage(kind: stagesFor, index: i))
             return
         }
         guard i < MenuPages.all.count else { return }
@@ -1151,8 +1159,7 @@ final class GameEngine: ObservableObject {
     /// Picks a menu tile (by gesture or tap).
     func choose(_ tile: MenuTile) {
         switch tile {
-        case .mode(.boxDodge): openStages()
-        case let .mode(kind): if someoneHere() { startMatch(kind) }
+        case let .mode(kind): openStages(kind)
         case .party: if someoneHere() { startParty() }
         }
     }
@@ -1229,10 +1236,10 @@ final class GameEngine: ObservableObject {
 
     enum ResultsChoice: Hashable { case nextStage, playAgain, pickGame, finish }
 
-    /// The results screen's choices, left to right. Next stage only after a Dodge & Grab stage with one to follow.
+    /// The results screen's choices, left to right. Next stage after any game's stage with one to follow.
     var resultsChoices: [ResultsChoice] {
         var c: [ResultsChoice] = []
-        if mode.kind == .boxDodge && !isParty && nextStage != nil { c.append(.nextStage) }
+        if nextStage != nil { c.append(.nextStage) }
         c += [.playAgain, .pickGame, .finish]
         return c
     }
@@ -1247,7 +1254,7 @@ final class GameEngine: ObservableObject {
         guard elapsed > 2.5 else { return }
         let choices = resultsChoices
         guard let c = updatePointer(now) else { return }
-        let idx = MenuLayout.tileIndex(at: c, count: choices.count, portrait: portraitLayout)
+        let idx = ResultsLayout.tileIndex(at: c, count: choices.count, portrait: portraitLayout)
         guard hoverPicked(tile: idx, arrow: nil, now: now), let idx, idx < choices.count else { return }
         chooseAfterResults(choices[idx])
     }
@@ -1307,7 +1314,7 @@ final class GameEngine: ObservableObject {
     private var lastWasParty = false
 
     var modeTitle: String {
-        let base = mode.kind == .boxDodge ? "\(mode.kind.title): \(stage.title)" : mode.kind.title
+        let base = stage.kind == mode.kind ? "\(mode.kind.title): \(stage.title)" : mode.kind.title
         return isParty ? "Party \(partyIndex + 1)/\(partyQueue.count) · \(base)" : base
     }
 
@@ -1330,11 +1337,14 @@ final class GameEngine: ObservableObject {
         isParty = party
         if !party { lastWasParty = false }
         if let kind { lastKind = kind }
+        // Party games play each game's first stage without stars; a game started any other way without a
+        // stage picked starts at its first one.
+        if party { stage = GameStage(kind: lastKind, index: partyStage(lastKind)) }
+        else if stage.kind != lastKind { stage = GameStage(kind: lastKind, index: 0) }
         for i in players.indices {
             players[i].score = 0
             players[i].lastDelta = 0
             players[i].cleanStreak = 0
-            players[i].doubleBonusNext = false
         }
         snapshots = []
         snapshot = nil
@@ -1352,7 +1362,7 @@ final class GameEngine: ObservableObject {
         snapshot = nil
         let inMode = isParty ? round % partyRoundsEach : round
         let ctx = RoundContext(round: inMode, roundsInMode: isParty ? partyRoundsEach : totalRounds, players: activePlayers,
-                               settings: settings, stage: stage, aspect: frameAspect)
+                               settings: settings, level: stage.kind == mode.kind ? stage.index : 0, aspect: frameAspect)
         mode.startRound(ctx)
         items = mode.items(phase: .telegraph, progress: 0)
         banner = mode.banner(phase: .telegraph)
@@ -1409,27 +1419,25 @@ final class GameEngine: ObservableObject {
         for i in players.indices {
             let id = players[i].id
             guard var r = results[id] else { players[i].lastDelta = 0; continue }
-            var bonus = r.bonus
-            if bonus > 0 && players[i].doubleBonusNext {
-                bonus *= 2
-                r.note += " x2 streak!"
-                players[i].doubleBonusNext = false
-            }
+            // Every game scores a round from 0 to 10 (Kelvin, 2026-12-11: "Review all point systems and make
+            // sure they make sense"). Three clean rounds in a row add a +5 "On fire" bonus.
+            r.delta = Judge.capped(r.delta)
+            r.bonus = 0
             if r.streakEligible {
                 if r.clean {
                     players[i].cleanStreak += 1
                     if players[i].cleanStreak >= 3 {
-                        players[i].doubleBonusNext = true
-                        players[i].cleanStreak = 0
+                        r.bonus = Self.fireBonus
                         r.note += " On fire!"
+                        players[i].cleanStreak = 0
                     }
                 } else {
                     players[i].cleanStreak = 0
+                    anyHit = true
                 }
             }
-            r.total = r.delta + bonus
-            if r.total < 0 { anyHit = true }
-            players[i].score = max(0, players[i].score + r.total)
+            r.total = r.delta + r.bonus
+            players[i].score += r.total
             players[i].lastDelta = r.total
             results[id] = r
         }
@@ -1459,6 +1467,9 @@ final class GameEngine: ObservableObject {
         }
     }
 
+    /// Points for three clean rounds in a row.
+    static let fireBonus = 5
+
     private func nextRound() {
         round += 1
         if round >= totalRounds {
@@ -1467,6 +1478,7 @@ final class GameEngine: ObservableObject {
             // Next party game.
             partyIndex += 1
             mode = partyQueue[partyIndex].make()
+            stage = GameStage(kind: mode.kind, index: partyStage(mode.kind))
             items = []
             snapshot = nil
             banner = mode.kind.title
@@ -1480,37 +1492,40 @@ final class GameEngine: ObservableObject {
 
     // MARK: - Stage stars
 
-    private static let starsKey = "JomSnap.stageStars"
-    @Published private(set) var stageStars: [Int: Int] = {
-        let raw = UserDefaults.standard.dictionary(forKey: GameEngine.starsKey) as? [String: Int] ?? [:]
-        var out: [Int: Int] = [:]
-        for (k, v) in raw { if let i = Int(k) { out[i] = v } }
-        return out
-    }()
-    /// Stars earned in the match that just ended (Dodge & Grab only).
+    /// Stars (1 to 3) per game and stage, kept on the phone (see StageStars).
+    @Published private(set) var stageStars: [ModeKind: [Int: Int]] = StageStars.load()
+    /// Stars earned in the match that just ended (not in Party mode).
     @Published private(set) var lastStars: Int?
 
+    /// 3 stars when the best player averages 7 or more a round, 2 for 4 or more, otherwise 1.
     private func rateMatch() -> Int {
         let best = players.map(\.score).max() ?? 0
         let perRound = Double(best) / Double(max(1, totalRounds))
         return perRound >= 7 ? 3 : (perRound >= 4 ? 2 : 1)
     }
 
-    var nextStage: BoxStage? { BoxStage(rawValue: stage.rawValue + 1) }
+    func stars(_ stage: GameStage) -> Int { stageStars[stage.kind]?[stage.index] ?? 0 }
+
+    /// The stage after the one just played, for the results screen (not in Party mode).
+    var nextStage: GameStage? { isParty ? nil : stage.next }
+
+    /// Party mode's stage for a game: the first one without stars yet (the last one once all have stars).
+    private func partyStage(_ kind: ModeKind) -> Int {
+        let got = stageStars[kind] ?? [:]
+        return (0..<GameStage.count).first { (got[$0] ?? 0) == 0 } ?? GameStage.count - 1
+    }
 
     func endMatch() {
         items = []
         snapshot = nil
         isPaused = false
         scoreboardOrder = players.sorted { $0.score > $1.score }.map(\.id)
-        if mode.kind == .boxDodge && !isParty {
-            let stars = rateMatch()
-            lastStars = stars
-            if stars > (stageStars[stage.rawValue] ?? 0) {
-                stageStars[stage.rawValue] = stars
-                var raw: [String: Int] = [:]
-                for (k, v) in stageStars { raw[String(k)] = v }
-                UserDefaults.standard.set(raw, forKey: Self.starsKey)
+        if !isParty && stage.kind == mode.kind {
+            let got = rateMatch()
+            lastStars = got
+            if got > stars(stage) {
+                stageStars[stage.kind, default: [:]][stage.index] = got
+                StageStars.save(stageStars[stage.kind] ?? [:], for: stage.kind)
             }
         } else {
             lastStars = nil
@@ -1625,8 +1640,10 @@ final class GameEngine: ObservableObject {
 // MARK: - Screenshot demo (Debug builds only)
 
 /// Lets the simulator screenshot job show real screens without a camera. Started with the launch argument
-/// `-JomSnapDemo <title|identify|controls|staging|missing|results|players|settings|crashlog|crashtest|dodge>`, `-JomSnapDemoPortrait YES|NO` and optionally
-/// `-JomSnapDemoAspect <width / height>` and `-JomSnapDemoRound <0-based round>` (dodge). Never in Release builds.
+/// `-JomSnapDemo <title|identify|controls|staging|stages|missing|results|players|settings|crashlog|crashtest|dodge|game>`,
+/// `-JomSnapDemoPortrait YES|NO` and optionally `-JomSnapDemoAspect <width / height>`, `-JomSnapDemoRound <0-based round>`
+/// (dodge, game), `-JomSnapDemoMode <ModeKind raw value>` and `-JomSnapDemoStage <0-based stage>` (game, stages).
+/// Never in Release builds.
 enum ScreenshotDemo {
     static var scene: String? { UserDefaults.standard.string(forKey: "JomSnapDemo") }
     static var portrait: Bool { UserDefaults.standard.bool(forKey: "JomSnapDemoPortrait") }
@@ -1634,8 +1651,12 @@ enum ScreenshotDemo {
     static var aspect: Double { UserDefaults.standard.double(forKey: "JomSnapDemoAspect") }
     /// The Dodge & Grab round the dodge scene jumps to (0-based).
     static var round: Int { UserDefaults.standard.integer(forKey: "JomSnapDemoRound") }
-    /// The dodge scene plays the TV way: whole bodies, standing back from the camera.
-    static var fullBody: Bool { scene == "dodge" }
+    /// The game a game or stages scene shows (Dodge & Grab if none is given).
+    static var mode: ModeKind { ModeKind(rawValue: UserDefaults.standard.string(forKey: "JomSnapDemoMode") ?? "") ?? .boxDodge }
+    /// The stage a game scene plays (0-based).
+    static var stage: Int { max(0, min(GameStage.count - 1, UserDefaults.standard.integer(forKey: "JomSnapDemoStage"))) }
+    /// The dodge and game scenes play the TV way: whole bodies, standing back from the camera.
+    static var fullBody: Bool { scene == "dodge" || scene == "game" }
 
     /// The phone panel to open on launch, if any.
     static var panel: PanelPage? {
@@ -1674,7 +1695,7 @@ extension GameEngine {
         settings = s
         DispatchQueue.main.async { OrientationLock.refresh() }
         seedDemoProfiles()
-        guard ["identify", "controls", "staging", "missing", "results", "dodge"].contains(scene) else { return }
+        guard ["identify", "controls", "staging", "stages", "missing", "results", "dodge", "game"].contains(scene) else { return }
         startIdentify()
         let started = CACurrentMediaTime()
         var named = false
@@ -1701,15 +1722,17 @@ extension GameEngine {
                 self.lockPlayers()
                 ScreenshotDemo.lockedAt = CACurrentMediaTime()
                 if scene == "results" { self.demoResults() }
-                if scene == "dodge" { self.demoDodge() }
+                if scene == "dodge" { self.demoGame(GameStage(kind: .boxDodge, index: 3)) }
+                if scene == "game" { self.demoGame(GameStage(kind: ScreenshotDemo.mode, index: ScreenshotDemo.stage)) }
+                if scene == "stages" { self.openStages(ScreenshotDemo.mode) }
             }
         }
         RunLoop.main.add(t, forMode: .common)
     }
 
-    /// Jumps into a Dodge & Grab round on the Night Market stage after a short get-ready screen.
-    private func demoDodge() {
-        pick(stage: .nightMarket)
+    /// Jumps into a round of a game's stage after a short get-ready screen.
+    private func demoGame(_ stage: GameStage) {
+        pick(stage: stage)
         guard phase == .modeIntro else { return }
         round = min(max(0, ScreenshotDemo.round), totalRounds - 1)
         // Not straight away: the first spoken line and the music starting can hold the main thread for a few

@@ -450,7 +450,7 @@ struct HomePanel: View {
             ThemeButton(title: "Back to title", symbol: "house.fill", color: Theme.navy.opacity(0.7)) { engine.goToTitle() }
         case .results:
             ThemeButton(title: "Play again", symbol: "arrow.clockwise") { engine.startMatch(); close() }
-            if engine.mode.kind == .boxDodge && !engine.isParty, let next = engine.nextStage {
+            if let next = engine.nextStage {
                 ThemeButton(title: "Next stage: \(next.title)", symbol: "star.fill", color: Theme.sun, textColor: Theme.navy) {
                     engine.pick(stage: next)
                     close()
@@ -488,49 +488,87 @@ struct HomePanel: View {
     }
 }
 
-/// Every game as a tappable tile, for picking from the phone.
+/// Every game as a tappable tile, for picking from the phone. A game opens its stages (on the phone and on the
+/// big screen); a stage starts the match.
 struct GamePickerGrid: View {
     @ObservedObject var engine: GameEngine
     let picked: () -> Void
 
-    private var tiles: [MenuTile] { MenuPages.all }
-
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 10)], spacing: 10) {
-            ForEach(tiles, id: \.self) { t in
-                tile(t)
+        if engine.showingStages {
+            stageList
+        } else {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 10)], spacing: 10) {
+                ForEach(MenuPages.all, id: \.self) { t in
+                    tile(t)
+                }
             }
         }
     }
 
     private func tile(_ t: MenuTile) -> some View {
-        let title: String, symbol: String, colors: [Color]
+        let title: String, colors: [Color], art: String
         switch t {
         case let .mode(k):
             title = k.title
-            symbol = k.symbol
+            art = k.art
             colors = k.colors
         case .party:
             title = "Party Mode"
-            symbol = "party.popper.fill"
+            art = "TileParty"
             colors = [Theme.sun, Theme.coral]
         }
         return VStack(spacing: 6) {
-            Image(systemName: symbol).font(.system(size: 26, weight: .bold))
+            Image(art).resizable().interpolation(.high).scaledToFit().frame(width: 44, height: 44)
             Text(title).font(Theme.font(15, .black)).lineLimit(1).minimumScaleFactor(0.6)
         }
         .foregroundStyle(.white)
-        .padding(.vertical, 14).padding(.horizontal, 6)
+        .padding(.vertical, 10).padding(.horizontal, 6)
         .frame(maxWidth: .infinity)
         .background(RoundedRectangle(cornerRadius: 20).fill(LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom))
             .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.white, lineWidth: 3)))
         .onTapGesture {
             SoundFX.shared.good()
-            if case .mode(.boxDodge) = t {
-                engine.pick(stage: engine.stage)
-            } else {
-                engine.choose(t)
+            engine.choose(t)
+            // A game shows its stages first; Party mode starts straight away.
+            if case .party = t { picked() }
+        }
+    }
+
+    private var stageList: some View {
+        VStack(spacing: 10) {
+            Text("\(engine.stagesFor.title): pick a stage")
+                .font(Theme.font(18, .black)).foregroundStyle(Theme.navy)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 10)], spacing: 10) {
+                ForEach(GameStage.all(engine.stagesFor)) { st in
+                    stageTile(st)
+                }
             }
+            ThemeButton(title: "All games", symbol: "chevron.backward", color: Theme.navy.opacity(0.7)) { engine.closeStages() }
+        }
+    }
+
+    private func stageTile(_ st: GameStage) -> some View {
+        let earned = engine.stars(st)
+        return VStack(spacing: 4) {
+            Image(st.art).resizable().interpolation(.high).scaledToFit().frame(width: 40, height: 40)
+            Text("\(st.number). \(st.title)").font(Theme.font(14, .black)).lineLimit(1).minimumScaleFactor(0.6)
+            HStack(spacing: 2) {
+                ForEach(0..<3, id: \.self) { k in
+                    Image(systemName: "star.fill").foregroundStyle(k < earned ? Theme.sun : Color.white.opacity(0.45))
+                }
+            }
+            .font(.system(size: 12, weight: .black))
+        }
+        .foregroundStyle(.white)
+        .padding(.vertical, 10).padding(.horizontal, 6)
+        .frame(maxWidth: .infinity)
+        .background(RoundedRectangle(cornerRadius: 20).fill(LinearGradient(colors: st.colors, startPoint: .top, endPoint: .bottom))
+            .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.white, lineWidth: 3)))
+        .onTapGesture {
+            SoundFX.shared.good()
+            engine.pick(stage: st)
             picked()
         }
     }

@@ -86,8 +86,9 @@ struct PausingMeter: View {
     }
 }
 
+/// One of a game's 10 stages on the stage picker: its world's art, name and stars.
 struct StageTile: View {
-    let stage: BoxStage
+    let stage: GameStage
     let earned: Int
     let scale: CGFloat
     let hovered: Bool
@@ -95,26 +96,26 @@ struct StageTile: View {
     let time: Double
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 30 * scale)
-        VStack(spacing: 6 * scale) {
+        let shape = RoundedRectangle(cornerRadius: 26 * scale)
+        VStack(spacing: 4 * scale) {
             Text("Stage \(stage.number)")
                 .font(Theme.font(16 * scale, .black)).foregroundStyle(Theme.navy)
                 .padding(.horizontal, 12 * scale).padding(.vertical, 2 * scale)
                 .background(Capsule().fill(Color.white))
-                .padding(.top, 10 * scale)
-            HStack(spacing: 6 * scale) {
-                ForEach(0..<2, id: \.self) { i in
-                    BoxCharacter(look: BoxLook(theme: stage.theme, variant: i), solid: true, time: time)
-                        .frame(width: 54 * scale, height: 60 * scale)
-                        .offset(y: hovered ? CGFloat(sin(time * 4 + Double(i) * 1.7)) * 6 * scale : 0)
-                }
-            }
-            .padding(.top, 20 * scale)
+                .padding(.top, 8 * scale)
+            // The world's picture: a rendered Kenney model (CC0).
+            Image(stage.art)
+                .resizable()
+                .interpolation(.high)
+                .scaledToFit()
+                .frame(width: 58 * scale, height: 58 * scale)
+                .shadow(color: Theme.navy.opacity(0.35), radius: 0, x: 0, y: 3 * scale)
+                .offset(y: hovered ? CGFloat(sin(time * 4)) * 4 * scale : 0)
             Spacer(minLength: 0)
             Text(stage.title)
-                .font(Theme.font(20 * scale, .black)).foregroundStyle(.white)
-                .outlined(Theme.navy.opacity(0.5), width: 1.5 * scale)
-                .lineLimit(1).minimumScaleFactor(0.6)
+                .font(Theme.font(19 * scale, .black)).foregroundStyle(.white)
+                .outlined(Theme.navy.opacity(0.6), width: 1.5 * scale)
+                .lineLimit(1).minimumScaleFactor(0.7)
                 .padding(.horizontal, 6 * scale)
             HStack(spacing: 2 * scale) {
                 ForEach(0..<3, id: \.self) { k in
@@ -122,15 +123,15 @@ struct StageTile: View {
                         .foregroundStyle(k < earned ? Theme.sun : Color.white.opacity(0.4))
                 }
             }
-            .font(.system(size: 20 * scale, weight: .black))
-            .padding(.bottom, 12 * scale)
+            .font(.system(size: 16 * scale, weight: .black))
+            .padding(.bottom, 8 * scale)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // See-through over the live camera, like the game tiles.
         .background(shape.fill(LinearGradient(colors: stage.colors.map { $0.opacity(hovered ? 0.6 : 0.4) }, startPoint: .top, endPoint: .bottom)))
-        .overlay(shape.stroke(Color.white, lineWidth: 6 * scale))
-        .overlay(shape.trim(from: 0, to: progress).stroke(Theme.sun, style: StrokeStyle(lineWidth: 12 * scale, lineCap: .round)))
-        .shadow(color: Theme.navy.opacity(0.45), radius: 0, x: 0, y: 8 * scale)
+        .overlay(shape.stroke(Color.white, lineWidth: 5 * scale))
+        .overlay(shape.trim(from: 0, to: progress).stroke(Theme.sun, style: StrokeStyle(lineWidth: 10 * scale, lineCap: .round)))
+        .shadow(color: Theme.navy.opacity(0.45), radius: 0, x: 0, y: 6 * scale)
         // Idle tiles sit slightly smaller; the hovered one is shown at full size (never zoomed above 1).
         .scaleEffect(hovered ? 1 : 0.94)
     }
@@ -153,8 +154,8 @@ struct ScoreboardOverlay: View {
                         Text(medals[min(rank, medals.count - 1)]).font(.system(size: 40 * scale))
                         AvatarView(player: p, size: 68 * scale)
                         Text(p.name).font(Theme.font(32 * scale, .black)).foregroundStyle(Theme.navy)
-                        if p.doubleBonusNext {
-                            Label("x2 next!", systemImage: "flame.fill")
+                        if p.cleanStreak == 2 {
+                            Label("1 more clean: +\(GameEngine.fireBonus)!", systemImage: "flame.fill")
                                 .font(Theme.font(18 * scale, .black)).foregroundStyle(.white)
                                 .padding(.horizontal, 10 * scale).padding(.vertical, 4 * scale)
                                 .background(Capsule().fill(Color.orange))
@@ -205,7 +206,7 @@ struct ResultsOverlay: View {
                 .padding(.leading, 24 * scale)
 
             ForEach(Array(choices.enumerated()), id: \.element) { i, choice in
-                let r = MenuLayout.rect(i, count: choices.count, portrait: portrait)
+                let r = ResultsLayout.rect(i, count: choices.count, portrait: portrait)
                 let hovered = engine.menuHover == i
                 tile(choice, hovered: hovered)
                     .frame(width: r.width * size.width, height: r.height * size.height)
@@ -253,7 +254,7 @@ struct ResultsOverlay: View {
         case .nextStage:
             let next = engine.nextStage
             return PickerTileView(title: "Next stage", subtitle: next.map { "Stage \($0.number): \($0.title)" } ?? "",
-                                  art: "TileDodge", colors: [Theme.sun, Color(red: 1, green: 0.5, blue: 0.2)],
+                                  art: next?.art ?? kind.art, colors: next?.colors ?? [Theme.sun, Color(red: 1, green: 0.5, blue: 0.2)],
                                   scale: tileScale, hovered: hovered, progress: progress, time: engine.clock)
         case .playAgain:
             return PickerTileView(title: "Play again",

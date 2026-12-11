@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// Draws the shapes of the v1.7 games. `size` is the camera world on screen; positions in items are
-/// normalized to it, and sizes are in camera-height units (multiply by size.height).
+/// Draws the shapes of the v1.7 and 1.12 games. `size` is the camera world on screen; positions in items are
+/// normalized to it, and sizes are in camera-height units (multiply by size.height). Characters and props are
+/// Kenney models (CC0) rendered to PNG; only effects (walls, lasers, glows, gauges) are drawn in code.
 struct ModeShape: View {
     let item: DrawItem
     let size: CGSize
@@ -11,6 +12,7 @@ struct ModeShape: View {
 
     private var portrait: Bool { size.height > size.width }
     private func pt(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x * size.width, y: p.y * size.height) }
+    private var t: Double { frozen ? 0 : time }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -21,46 +23,63 @@ struct ModeShape: View {
 
     @ViewBuilder private var content: some View {
         switch item {
-        case let .wall(holes, approach, solid):
-            WallView(holes: holes, approach: approach, solid: solid, time: time)
-        case let .laser(seg, solid):
-            LaserView(seg: seg, solid: solid, time: frozen ? 0 : time)
+        case let .wall(holes, approach, solid, look):
+            WallView(holes: holes, approach: approach, solid: solid, look: look)
+        case let .laser(seg, solid, hue):
+            LaserView(seg: seg, solid: solid, hue: hue, time: t)
         case let .blob(center, radius, team, popped, ghost):
-            PaintBlob(team: team, popped: popped, ghost: ghost, time: frozen ? 0 : time)
-                .frame(width: radius * size.height * (popped ? 3 : 2), height: radius * size.height * (popped ? 3 : 2))
+            PaintBlob(team: team, popped: popped, ghost: ghost, seed: Int(center.x * 97 + center.y * 31), time: t)
+                .frame(width: radius * size.height * (popped ? 3.2 : 2), height: radius * size.height * (popped ? 3.2 : 2))
                 .position(pt(center))
-        case let .bomb(center, radius, fuse, landed):
-            BombView(fuse: fuse, landed: landed, time: frozen ? 0 : time)
+        case let .badge(center, radius, team):
+            TeamBadge(team: team, scale: scale)
+                .frame(width: radius * size.height * 2, height: radius * size.height * 2)
+                .position(pt(center))
+        case let .bomb(center, radius, fuse, landed, look):
+            BombView(fuse: fuse, landed: landed, sprite: (HotItem(rawValue: look) ?? .bomb).sprite, time: t)
                 .frame(width: radius * size.height * 2, height: radius * size.height * 2)
                 .position(pt(center))
                 .animation(frozen ? nil : .spring(response: 0.3, dampingFraction: 0.55), value: center)
         case let .mirrorTarget(points, color, live, label):
             MirrorCard(points: points, color: color, label: label, scale: scale * (live ? 0.85 : 1))
                 .position(x: portrait ? size.width / 2 : size.width * 0.84, y: size.height * (portrait ? 0.17 : 0.36))
-        case let .shapeTarget(dots, covered, radius, solid, label):
-            ShapeTargetView(dots: dots, covered: covered, radius: radius, solid: solid, time: time)
+        case let .shapeTarget(dots, covered, radius, solid, label, token):
+            ShapeTargetView(dots: dots, covered: covered, radius: radius, solid: solid, token: token, size: size, time: t)
             if !solid {
                 PillBanner(text: label, size: 34 * scale, fill: LinearGradient(colors: ModeKind.teamShape.colors, startPoint: .leading, endPoint: .trailing))
                     .position(x: size.width / 2, y: size.height * (portrait ? 0.2 : 0.3))
             }
-        case let .slam(rect, warn, alpha, hue):
-            SlamView(warn: warn, hue: hue, time: frozen ? 0 : time, scale: scale)
+        case let .slam(rect, warn, alpha, crate):
+            SlamView(warn: warn, crate: crate, time: t, scale: scale)
                 .opacity(alpha)
                 .frame(width: rect.width * size.width, height: rect.height * size.height)
                 .position(x: rect.midX * size.width, y: rect.midY * size.height)
         case let .beatMeter(beat, total, combo):
             BeatMeter(beat: beat, total: total, combo: combo, scale: scale)
                 .position(x: size.width / 2, y: size.height - 70 * scale)
-        case let .boss(center, bossSize, hp, level, hurt):
-            BossView(hp: hp, level: level, hurt: hurt, time: frozen ? 0 : time, scale: scale)
+        case let .boss(center, bossSize, hp, level, hurt, sprite):
+            BossView(hp: hp, level: level, hurt: hurt, sprite: sprite, time: t, scale: scale)
                 .frame(width: bossSize * size.height, height: bossSize * size.height)
                 .position(pt(center))
         case let .weakPoint(center, radius, hit, solid):
-            WeakPointView(hit: hit, solid: solid, time: frozen ? 0 : time)
+            WeakPointView(hit: hit, solid: solid, time: t)
                 .frame(width: radius * size.height * 2, height: radius * size.height * 2)
                 .position(pt(center))
-        case let .band(y, knotX, low, solid):
-            BandView(y: y, knotX: knotX, low: low, solid: solid, time: frozen ? 0 : time)
+        case let .band(y, knotX, low, solid, look):
+            BandView(y: y, knotX: knotX, low: low, solid: solid, look: look, time: t)
+        case let .target(center, radius, color, solid):
+            TargetRing(color: PlayerPalette.color(color), solid: solid, time: t)
+                .frame(width: radius * size.height * 2, height: radius * size.height * 2)
+                .position(pt(center))
+        case let .pal(center, radius, sprite, rise, state):
+            PalView(sprite: sprite, rise: rise, state: state, time: t)
+                .frame(width: radius * size.height * 2.4, height: radius * size.height * 2.4)
+                .position(pt(center))
+        case let .rocket(center, side, fuel, lo, hi, color, gauge, state, sprite):
+            RocketView(fuel: fuel, zoneLo: lo, zoneHi: hi, color: PlayerPalette.color(color), gauge: gauge, state: state,
+                       sprite: sprite, time: t, scale: scale)
+                .frame(width: side * size.height * 1.6, height: side * size.height * 1.5)
+                .position(pt(center))
         default:
             EmptyView()
         }
@@ -69,13 +88,33 @@ struct ModeShape: View {
 
 // MARK: - Hole in the Wall
 
+/// The wall's surface for each world: brick, wood planks, ice blocks, stone and metal panels.
+enum WallLook: Int {
+    case brick, wood, ice, stone, metal
+
+    var colors: [Color] {
+        switch self {
+        case .brick: return [Color(red: 0.93, green: 0.45, blue: 0.3), Color(red: 0.7, green: 0.27, blue: 0.2)]
+        case .wood: return [Color(red: 0.85, green: 0.6, blue: 0.34), Color(red: 0.58, green: 0.36, blue: 0.2)]
+        case .ice: return [Color(red: 0.7, green: 0.93, blue: 1.0), Color(red: 0.35, green: 0.65, blue: 0.95)]
+        case .stone: return [Color(red: 0.72, green: 0.73, blue: 0.78), Color(red: 0.42, green: 0.44, blue: 0.52)]
+        case .metal: return [Color(red: 0.6, green: 0.78, blue: 0.88), Color(red: 0.3, green: 0.36, blue: 0.5)]
+        }
+    }
+
+    /// Block height (in rows down the wall) and width (as a multiple of the height).
+    var rows: CGFloat { [14, 9, 8, 7, 6][rawValue] }
+    var widthRatio: CGFloat { [2.2, 6, 1.6, 1.9, 2.4][rawValue] }
+}
+
 struct WallView: View {
     let holes: [[Seg]]
     let approach: Double
     let solid: Bool
-    let time: Double
+    let look: Int
 
     var body: some View {
+        let wall = WallLook(rawValue: look) ?? .brick
         Canvas { ctx, sz in
             func p(_ q: CGPoint) -> CGPoint { CGPoint(x: q.x * sz.width, y: q.y * sz.height) }
             func holePath() -> [(Path, CGFloat)] {
@@ -102,10 +141,9 @@ struct WallView: View {
                 layer.translateBy(x: -sz.width / 2, y: -sz.height / 2)
                 layer.opacity = 0.55 + 0.4 * approach
                 let full = CGRect(origin: .zero, size: sz)
-                layer.fill(Path(full), with: .linearGradient(Gradient(colors: [Color(red: 0.93, green: 0.45, blue: 0.3), Color(red: 0.7, green: 0.27, blue: 0.2)]),
-                                                             startPoint: .zero, endPoint: CGPoint(x: 0, y: sz.height)))
-                // Bricks.
-                let bh = sz.height / 14, bw = bh * 2.2
+                layer.fill(Path(full), with: .linearGradient(Gradient(colors: wall.colors), startPoint: .zero, endPoint: CGPoint(x: 0, y: sz.height)))
+                // Blocks: bricks, planks, ice, stones or panels.
+                let bh = sz.height / wall.rows, bw = bh * wall.widthRatio
                 var mortar = Path()
                 var row = 0
                 var y: CGFloat = 0
@@ -116,12 +154,23 @@ struct WallView: View {
                     while x < sz.width {
                         mortar.move(to: CGPoint(x: x, y: y))
                         mortar.addLine(to: CGPoint(x: x, y: y + bh))
+                        if wall == .metal {
+                            // Rivets in the panel corners.
+                            for (dx, dy) in [(0.12, 0.18), (0.88, 0.18), (0.12, 0.82), (0.88, 0.82)] {
+                                let r = bh * 0.05
+                                mortar.addEllipse(in: CGRect(x: x + bw * dx - r, y: y + bh * dy - r, width: 2 * r, height: 2 * r))
+                            }
+                        }
                         x += bw
+                    }
+                    if wall == .ice {
+                        // A shine across each row of ice.
+                        layer.fill(Path(CGRect(x: 0, y: y + bh * 0.12, width: sz.width, height: bh * 0.12)), with: .color(Color.white.opacity(0.25)))
                     }
                     y += bh
                     row += 1
                 }
-                layer.stroke(mortar, with: .color(Color.white.opacity(0.35)), lineWidth: max(1, bh * 0.08))
+                layer.stroke(mortar, with: .color(Color.white.opacity(0.35)), lineWidth: max(1, bh * 0.07))
                 // Cut the holes out.
                 layer.blendMode = .destinationOut
                 for (path, w) in holePath() {
@@ -140,7 +189,13 @@ struct WallView: View {
 struct LaserView: View {
     let seg: Seg
     let solid: Bool
+    let hue: Int
     let time: Double
+
+    /// Each world's laser color: neon pink, vault gold, jungle green, ice blue, lava orange.
+    static let colors: [Color] = [Color(red: 1, green: 0.15, blue: 0.35), Color(red: 1, green: 0.78, blue: 0.1),
+                                  Color(red: 0.2, green: 1, blue: 0.35), Color(red: 0.25, green: 0.85, blue: 1),
+                                  Color(red: 1, green: 0.45, blue: 0.05)]
 
     var body: some View {
         Canvas { ctx, sz in
@@ -148,14 +203,14 @@ struct LaserView: View {
             path.move(to: CGPoint(x: seg.a.x * sz.width, y: seg.a.y * sz.height))
             path.addLine(to: CGPoint(x: seg.b.x * sz.width, y: seg.b.y * sz.height))
             let w = max(2, seg.r * 2 * sz.height)
-            let red = Color(red: 1, green: 0.15, blue: 0.35)
+            let c = Self.colors[max(0, hue) % Self.colors.count]
             if solid {
                 let flicker = 0.85 + 0.15 * sin(time * 40)
-                ctx.stroke(path, with: .color(red.opacity(0.35 * flicker)), style: StrokeStyle(lineWidth: w * 4, lineCap: .round))
-                ctx.stroke(path, with: .color(red), style: StrokeStyle(lineWidth: w, lineCap: .round))
+                ctx.stroke(path, with: .color(c.opacity(0.35 * flicker)), style: StrokeStyle(lineWidth: w * 4, lineCap: .round))
+                ctx.stroke(path, with: .color(c), style: StrokeStyle(lineWidth: w, lineCap: .round))
                 ctx.stroke(path, with: .color(.white), style: StrokeStyle(lineWidth: w * 0.35, lineCap: .round))
             } else {
-                ctx.stroke(path, with: .color(red.opacity(0.8)), style: StrokeStyle(lineWidth: w * 0.6, lineCap: .round, dash: [w * 2, w * 2], dashPhase: CGFloat(time * 60)))
+                ctx.stroke(path, with: .color(c.opacity(0.8)), style: StrokeStyle(lineWidth: w * 0.6, lineCap: .round, dash: [w * 2, w * 2], dashPhase: CGFloat(time * 60)))
             }
         }
         .allowsHitTesting(false)
@@ -164,27 +219,39 @@ struct LaserView: View {
 
 // MARK: - Paint Splat
 
+/// A falling paint ball (Kenney Minigolf balls, and a Pirate cannon ball for black ink), or the splat it leaves
+/// when popped (Kenney Splat Pack, tinted).
 struct PaintBlob: View {
     let team: Int
     let popped: Bool
     let ghost: Bool
+    let seed: Int
     let time: Double
 
+    private var color: Color { team < 0 ? PaintSplatMode.inkColor : PaintSplatMode.teamColors[team % 2] }
+    private var ball: String { team < 0 ? PaintSplatMode.inkArt : PaintSplatMode.ballArt[team % 2] }
+
     var body: some View {
-        let color = PaintSplatMode.teamColors[team % 2]
         GeometryReader { g in
             let s = min(g.size.width, g.size.height)
             ZStack {
                 if popped {
-                    SplatShape(seed: team)
-                        .fill(color.opacity(0.85))
-                        .overlay(SplatShape(seed: team).stroke(Color.white, lineWidth: s * 0.03))
+                    Image("Splat\(abs(seed) % 4)")
+                        .resizable()
+                        .renderingMode(.template)
+                        .interpolation(.high)
+                        .scaledToFit()
+                        .foregroundStyle(color.opacity(0.9))
+                        .rotationEffect(.degrees(Double(abs(seed) % 360)))
                 } else {
-                    Circle().fill(RadialGradient(colors: [color.opacity(0.7), color], center: .topLeading, startRadius: 0, endRadius: s))
-                        .overlay(Circle().stroke(Color.white, style: StrokeStyle(lineWidth: s * 0.06, dash: ghost ? [s * 0.12, s * 0.08] : [])))
-                        .overlay(Circle().fill(Color.white.opacity(0.7)).frame(width: s * 0.22, height: s * 0.22).offset(x: -s * 0.18, y: -s * 0.2))
-                        .scaleEffect(x: 1 + 0.05 * sin(time * 8), y: 1 - 0.05 * sin(time * 8))
-                        .opacity(ghost ? 0.55 : 1)
+                    Image(ball)
+                        .resizable()
+                        .interpolation(.high)
+                        .scaledToFit()
+                        .frame(width: s, height: s)
+                        .scaleEffect(x: 1 + 0.04 * sin(time * 8), y: 1 - 0.04 * sin(time * 8))
+                        .opacity(ghost ? 0.5 : 1)
+                        .overlay(Circle().stroke(Color.white, style: StrokeStyle(lineWidth: s * 0.05, dash: [s * 0.12, s * 0.08])).opacity(ghost ? 1 : 0))
                 }
             }
             .frame(width: g.size.width, height: g.size.height)
@@ -192,30 +259,34 @@ struct PaintBlob: View {
     }
 }
 
-/// A paint splat: a lumpy circle.
-struct SplatShape: Shape {
-    let seed: Int
+/// The color a player pops, floating over their head.
+struct TeamBadge: View {
+    let team: Int
+    let scale: CGFloat
 
-    func path(in rect: CGRect) -> Path {
-        var p = Path()
-        let c = CGPoint(x: rect.midX, y: rect.midY), r = min(rect.width, rect.height) / 2
-        let n = 14
-        for i in 0...n {
-            let a = CGFloat(i) / CGFloat(n) * 2 * .pi
-            let k: CGFloat = i % 2 == 0 ? 1.0 : 0.62 + 0.12 * CGFloat((i * 7 + seed * 3) % 4) / 3
-            let q = CGPoint(x: c.x + cos(a) * r * k, y: c.y + sin(a) * r * k)
-            if i == 0 { p.move(to: q) } else { p.addLine(to: q) }
+    var body: some View {
+        GeometryReader { g in
+            let s = min(g.size.width, g.size.height)
+            ZStack {
+                Circle().fill(PaintSplatMode.teamColors[max(0, team) % 2])
+                Circle().stroke(Color.white, lineWidth: max(2, s * 0.12))
+                Image(systemName: "paintbrush.pointed.fill")
+                    .font(.system(size: s * 0.45, weight: .black))
+                    .foregroundStyle(.white)
+            }
+            .frame(width: s, height: s)
+            .shadow(color: Theme.navy.opacity(0.4), radius: 0, x: 0, y: s * 0.06)
         }
-        p.closeSubpath()
-        return p
     }
 }
 
 // MARK: - Hot Potato
 
+/// The hot item (a rendered Kenney model), its blast zone, and a fuse spark that shrinks as time runs out.
 struct BombView: View {
     let fuse: Double
     let landed: Bool
+    let sprite: String
     let time: Double
 
     var body: some View {
@@ -226,27 +297,18 @@ struct BombView: View {
                 // Danger zone.
                 Circle().fill(Color.red.opacity(landed ? 0.22 + 0.15 * danger : 0.1))
                 Circle().stroke(Color.red, style: StrokeStyle(lineWidth: s * 0.03, dash: [s * 0.08, s * 0.05], dashPhase: CGFloat(time * 30)))
-                // The potato bomb itself.
                 ZStack {
-                    Ellipse().fill(LinearGradient(colors: [Color(red: 0.85, green: 0.62, blue: 0.3), Color(red: 0.6, green: 0.38, blue: 0.15)], startPoint: .top, endPoint: .bottom))
-                        .frame(width: s * 0.5, height: s * 0.42)
-                    HStack(spacing: s * 0.08) {
-                        Circle().fill(Color.white).frame(width: s * 0.09).overlay(Circle().fill(Color.black).frame(width: s * 0.045))
-                        Circle().fill(Color.white).frame(width: s * 0.09).overlay(Circle().fill(Color.black).frame(width: s * 0.045))
-                    }
-                    .offset(y: -s * 0.03)
-                    Capsule().fill(Color.black.opacity(0.7)).frame(width: s * 0.12, height: s * (0.03 + 0.05 * danger)).offset(y: s * 0.08)
-                    // Fuse and spark.
-                    Path { p in
-                        p.move(to: CGPoint(x: s * 0.5, y: s * 0.3))
-                        p.addQuadCurve(to: CGPoint(x: s * 0.62, y: s * (0.3 - 0.14 * fuse)), control: CGPoint(x: s * 0.6, y: s * 0.24))
-                    }
-                    .stroke(Color(red: 0.3, green: 0.2, blue: 0.1), lineWidth: s * 0.025)
-                    .frame(width: s, height: s)
-                    Circle().fill(Theme.sun).frame(width: s * 0.08)
+                    Image(sprite)
+                        .resizable()
+                        .interpolation(.high)
+                        .scaledToFit()
+                        .frame(width: s * 0.55, height: s * 0.55)
+                        .shadow(color: Color.orange.opacity(0.4 + 0.4 * danger), radius: s * 0.06)
+                    // The fuse spark: higher while there's lots of fuse left.
+                    Circle().fill(Theme.sun).frame(width: s * 0.09, height: s * 0.09)
                         .shadow(color: .orange, radius: s * 0.05)
                         .scaleEffect(1 + 0.3 * sin(time * 25))
-                        .offset(x: s * 0.12, y: -s * (0.2 + 0.14 * fuse))
+                        .offset(x: s * 0.14, y: -s * (0.22 + 0.12 * fuse))
                 }
                 .scaleEffect(1 + 0.08 * danger * sin(time * (10 + 20 * danger)))
             }
@@ -267,30 +329,42 @@ struct MirrorCard: View {
         let d = 230 * scale
         let tint = color >= 0 ? PlayerPalette.color(color) : Theme.coral
         VStack(spacing: 8 * scale) {
-            Canvas { ctx, sz in
-                let inset = sz.width * 0.12
-                func p(_ q: CGPoint) -> CGPoint { CGPoint(x: inset + q.x * (sz.width - 2 * inset), y: inset + q.y * (sz.height - 2 * inset)) }
-                for (a, b) in Joint.bones {
-                    guard let pa = points[a], let pb = points[b] else { continue }
-                    var path = Path()
-                    path.move(to: p(pa))
-                    path.addLine(to: p(pb))
-                    ctx.stroke(path, with: .color(tint), style: StrokeStyle(lineWidth: sz.width * 0.06, lineCap: .round))
-                }
-                if let n = points[.nose] {
-                    let r = sz.width * 0.08
-                    ctx.fill(Path(ellipseIn: CGRect(x: p(n).x - r, y: p(n).y - r, width: 2 * r, height: 2 * r)), with: .color(tint))
+            ZStack {
+                if points.isEmpty {
+                    // Copy it from memory.
+                    Text("?")
+                        .font(Theme.font(150 * scale, .black))
+                        .foregroundStyle(tint)
+                } else {
+                    Canvas { ctx, sz in
+                        let inset = sz.width * 0.12
+                        func p(_ q: CGPoint) -> CGPoint { CGPoint(x: inset + q.x * (sz.width - 2 * inset), y: inset + q.y * (sz.height - 2 * inset)) }
+                        for (a, b) in Joint.bones {
+                            guard let pa = points[a], let pb = points[b] else { continue }
+                            var path = Path()
+                            path.move(to: p(pa))
+                            path.addLine(to: p(pb))
+                            ctx.stroke(path, with: .color(tint), style: StrokeStyle(lineWidth: sz.width * 0.06, lineCap: .round))
+                        }
+                        if let n = points[.nose] {
+                            let r = sz.width * 0.08
+                            ctx.fill(Path(ellipseIn: CGRect(x: p(n).x - r, y: p(n).y - r, width: 2 * r, height: 2 * r)), with: .color(tint))
+                        }
+                    }
                 }
             }
             .frame(width: d, height: d)
             .background(RoundedRectangle(cornerRadius: 24 * scale).fill(Color.white))
             .overlay(RoundedRectangle(cornerRadius: 24 * scale).stroke(tint, lineWidth: 6 * scale))
-            Text(label)
-                .font(Theme.font(24 * scale, .black))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 16 * scale).padding(.vertical, 6 * scale)
-                .background(Capsule().fill(tint))
-                .outlined(Theme.navy.opacity(0.4), width: 1.5)
+            if !label.isEmpty {
+                Text(label)
+                    .font(Theme.font(24 * scale, .black))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 16 * scale).padding(.vertical, 6 * scale)
+                    .background(Capsule().fill(tint))
+                    .outlined(Theme.navy.opacity(0.4), width: 1.5)
+                    .fixedSize()
+            }
         }
         .shadow(color: Theme.navy.opacity(0.4), radius: 0, x: 0, y: 6 * scale)
     }
@@ -298,70 +372,101 @@ struct MirrorCard: View {
 
 // MARK: - Team Shape
 
+/// The tokens to cover (rendered Kenney coins, gems, stars, hearts or chests). Covered ones glow green.
 struct ShapeTargetView: View {
     let dots: [CGPoint]
     let covered: [Bool]
     let radius: CGFloat
     let solid: Bool
+    let token: String
+    let size: CGSize
     let time: Double
 
     var body: some View {
-        Canvas { ctx, sz in
-            let r = radius * sz.height
-            for (i, d) in dots.enumerated() {
-                let c = CGPoint(x: d.x * sz.width, y: d.y * sz.height)
-                let rect = CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)
+        let r = radius * size.height
+        ZStack(alignment: .topLeading) {
+            ForEach(dots.indices, id: \.self) { i in
                 let on = i < covered.count && covered[i]
-                let pulse = 1 + 0.15 * sin(time * 6 + Double(i) * 0.5)
-                if on {
-                    ctx.fill(Path(ellipseIn: rect.insetBy(dx: -r * 0.4, dy: -r * 0.4)), with: .color(Theme.mint.opacity(0.5)))
-                    ctx.fill(Path(ellipseIn: rect), with: .color(Theme.mint))
-                } else if solid {
-                    ctx.fill(Path(ellipseIn: rect.insetBy(dx: r * (1 - pulse), dy: r * (1 - pulse))), with: .color(Theme.sun.opacity(0.9)))
-                    ctx.stroke(Path(ellipseIn: rect), with: .color(.white), lineWidth: max(2, r * 0.25))
-                } else {
-                    ctx.stroke(Path(ellipseIn: rect), with: .color(.white.opacity(0.9)), style: StrokeStyle(lineWidth: max(2, r * 0.25), dash: [r * 0.5, r * 0.35]))
+                ZStack {
+                    if on {
+                        Circle().fill(Theme.mint.opacity(0.55)).scaleEffect(1.5)
+                    }
+                    Image(token)
+                        .resizable()
+                        .interpolation(.high)
+                        .scaledToFit()
+                        .opacity(solid ? 1 : 0.55)
+                        .scaleEffect(solid && !on ? 1 + 0.1 * CGFloat(sin(time * 6 + Double(i) * 0.5)) : 1)
                 }
+                .frame(width: r * 2.2, height: r * 2.2)
+                .position(x: dots[i].x * size.width, y: dots[i].y * size.height)
             }
         }
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
         .allowsHitTesting(false)
     }
 }
 
 // MARK: - Rhythm Dodge and Boss Battle slams
 
+/// A slam. Rhythm Dodge drops a stack of crates (rendered Kenney models) into the lane; Boss Battle's are the
+/// boss's energy blasts. While it's a warning, the lane flashes and the first crate wobbles at the top.
 struct SlamView: View {
     let warn: Bool
-    let hue: Int
+    let crate: String?
     let time: Double
     let scale: CGFloat
 
-    private var color: Color {
-        [Color(red: 1, green: 0.3, blue: 0.45), Color(red: 0.7, green: 0.35, blue: 1), Color(red: 1, green: 0.62, blue: 0.15)][hue % 3]
-    }
+    private var color: Color { crate == nil ? Color(red: 0.7, green: 0.35, blue: 1) : Color(red: 1, green: 0.3, blue: 0.45) }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 26 * scale)
-        ZStack {
-            if warn {
-                shape.fill(color.opacity(0.22))
-                shape.stroke(color, style: StrokeStyle(lineWidth: 6 * scale, dash: [18 * scale, 12 * scale], dashPhase: CGFloat(time * 80)))
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 54 * scale, weight: .black))
-                    .foregroundStyle(.white, color)
-                    .opacity(0.6 + 0.4 * sin(time * 12))
-            } else {
-                shape.fill(LinearGradient(colors: [color, color.opacity(0.75)], startPoint: .top, endPoint: .bottom))
-                shape.stroke(Color.white, lineWidth: 8 * scale)
-                // Angry block face.
-                VStack(spacing: 10 * scale) {
-                    HStack(spacing: 26 * scale) {
-                        Capsule().fill(Theme.navy).frame(width: 30 * scale, height: 12 * scale).rotationEffect(.degrees(20))
-                        Capsule().fill(Theme.navy).frame(width: 30 * scale, height: 12 * scale).rotationEffect(.degrees(-20))
+        GeometryReader { g in
+            let w = g.size.width, h = g.size.height
+            let shape = RoundedRectangle(cornerRadius: 22 * scale)
+            ZStack(alignment: .top) {
+                if warn {
+                    shape.fill(color.opacity(0.22))
+                    shape.stroke(color, style: StrokeStyle(lineWidth: 6 * scale, dash: [18 * scale, 12 * scale], dashPhase: CGFloat(time * 80)))
+                    if let crate {
+                        Image(crate)
+                            .resizable()
+                            .interpolation(.high)
+                            .scaledToFit()
+                            .frame(width: w * 0.8, height: w * 0.8)
+                            .rotationEffect(.degrees(6 * sin(time * 20)))
+                            .padding(.top, 6 * scale)
+                    } else {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 54 * scale, weight: .black))
+                            .foregroundStyle(.white, color)
+                            .opacity(0.6 + 0.4 * sin(time * 12))
+                            .frame(maxHeight: .infinity)
                     }
-                    Capsule().fill(Theme.navy).frame(width: 46 * scale, height: 10 * scale)
+                } else if let crate {
+                    // Crates stacked down the whole lane.
+                    let side = w * 0.96
+                    let n = max(1, Int(ceil(h / side)))
+                    VStack(spacing: 0) {
+                        ForEach(0..<n, id: \.self) { _ in
+                            Image(crate)
+                                .resizable()
+                                .interpolation(.high)
+                                .scaledToFit()
+                                .frame(width: side, height: side)
+                        }
+                    }
+                    .frame(width: w, height: h, alignment: .bottom)
+                    .clipped()
+                } else {
+                    shape.fill(LinearGradient(colors: [color, color.opacity(0.7)], startPoint: .top, endPoint: .bottom))
+                    shape.stroke(Color.white, lineWidth: 8 * scale)
+                    Image(systemName: "bolt.fill")
+                        .font(.system(size: 60 * scale, weight: .black))
+                        .foregroundStyle(.white)
+                        .frame(maxHeight: .infinity)
                 }
             }
+            .frame(width: w, height: h)
         }
     }
 }
@@ -396,10 +501,12 @@ struct BeatMeter: View {
 
 // MARK: - Boss Battle
 
+/// The boss (a rendered Kenney character) with its health bar.
 struct BossView: View {
     let hp: Double
     let level: Int
     let hurt: Bool
+    let sprite: String
     let time: Double
     let scale: CGFloat
 
@@ -418,17 +525,24 @@ struct BossView: View {
                 }
                 .frame(width: s * 1.4, height: s * 0.14)
                 .overlay(Capsule().stroke(Color.white, lineWidth: max(2, s * 0.02)))
-                BoxCharacter(look: BoxLook(theme: .monster, variant: level), solid: true, time: time)
-                    .frame(width: s * 0.9, height: s * 0.8)
-                    .colorMultiply(hurt ? Color(red: 1, green: 0.5, blue: 0.5) : .white)
+                Image(sprite)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFit()
+                    .frame(width: s * 0.95, height: s * 0.85)
+                    // Each boss after the first is bigger and redder.
+                    .scaleEffect(1 + 0.08 * CGFloat(min(level, 3)))
+                    .colorMultiply(hurt ? Color(red: 1, green: 0.45, blue: 0.45) : (level > 0 ? Color(red: 1, green: 0.85, blue: 0.85) : .white))
                     .rotationEffect(.degrees(hurt ? 8 * sin(time * 50) : 2 * sin(time * 2)))
                     .offset(y: CGFloat(sin(time * 2.5)) * s * 0.03)
+                    .shadow(color: Theme.navy.opacity(0.4), radius: 0, x: 0, y: s * 0.03)
             }
             .frame(width: g.size.width, height: g.size.height)
         }
     }
 }
 
+/// A weak spot to punch: a Kenney Blaster target.
 struct WeakPointView: View {
     let hit: Bool
     let solid: Bool
@@ -440,13 +554,15 @@ struct WeakPointView: View {
             ZStack {
                 if hit {
                     StarShape().fill(Theme.sun).frame(width: s * 1.6, height: s * 1.6)
-                    Text("POW!").font(Theme.font(s * 0.4, .black)).foregroundStyle(Theme.navy)
+                    Text("POW!").font(Theme.font(s * 0.4, .black)).foregroundStyle(Theme.navy).fixedSize()
                 } else {
                     Circle().fill(Color(red: 0.4, green: 1, blue: 0.9).opacity(solid ? 0.35 : 0.15)).scaleEffect(1.5 + 0.2 * sin(time * 6))
-                    Circle().fill(RadialGradient(colors: [.white, Color(red: 0.3, green: 0.95, blue: 0.85)], center: .center, startRadius: 0, endRadius: s / 2))
-                        .overlay(Circle().stroke(Color.white, style: StrokeStyle(lineWidth: s * 0.08, dash: solid ? [] : [s * 0.15, s * 0.1])))
+                    Image("ItemTarget")
+                        .resizable()
+                        .interpolation(.high)
+                        .scaledToFit()
+                        .frame(width: s * 1.15, height: s * 1.15)
                         .opacity(solid ? 1 : 0.5)
-                    Image(systemName: "hand.raised.fill").font(.system(size: s * 0.4, weight: .black)).foregroundStyle(Theme.navy.opacity(0.7))
                 }
             }
             .frame(width: g.size.width, height: g.size.height)
@@ -456,35 +572,192 @@ struct WeakPointView: View {
 
 // MARK: - Rubber Band Jump
 
+/// The band, held at each end by a kid (rendered Kenney characters), in each world's colors.
 struct BandView: View {
     let y: CGFloat
     let knotX: CGFloat
     let low: Bool
     let solid: Bool
+    let look: Int
+    let time: Double
+
+    private static let palettes: [[Color]] = [
+        [Theme.coral, Theme.sun, Theme.mint, Color(red: 0.35, green: 0.6, blue: 1)],
+        [Color(red: 0.95, green: 0.55, blue: 0.2), Color(red: 0.75, green: 0.9, blue: 0.3), Theme.sun],
+        [Color(red: 0.2, green: 0.8, blue: 0.95), Color(red: 1, green: 0.85, blue: 0.5), Theme.coral],
+        [Color(red: 1, green: 0.55, blue: 0.25), Color(red: 0.6, green: 0.35, blue: 0.9), Theme.sun],
+        [Color(red: 0.55, green: 0.45, blue: 1), Theme.mint, Color(red: 0.3, green: 0.8, blue: 1)],
+    ]
+
+    var body: some View {
+        GeometryReader { g in
+            let sz = g.size
+            let yy = y * sz.height
+            let kid = sz.height * 0.32
+            ZStack(alignment: .topLeading) {
+                Canvas { ctx, sz in
+                    let kx = knotX * sz.width
+                    // The band dips a little where the knot is, like a stretched rubber band.
+                    var path = Path()
+                    path.move(to: CGPoint(x: 0, y: yy))
+                    path.addQuadCurve(to: CGPoint(x: sz.width, y: yy), control: CGPoint(x: kx, y: yy + (solid ? 18 : 6)))
+                    let colors = Self.palettes[max(0, look) % Self.palettes.count]
+                    let w = sz.height * 0.018
+                    ctx.stroke(path, with: .color(.white), style: StrokeStyle(lineWidth: w * 1.8, lineCap: .round))
+                    ctx.stroke(path, with: .linearGradient(Gradient(colors: colors + colors), startPoint: .zero, endPoint: CGPoint(x: sz.width, y: 0)),
+                               style: StrokeStyle(lineWidth: w, lineCap: .round, dash: solid ? [] : [w * 2, w * 1.5]))
+                    if solid {
+                        let r = w * 2.2
+                        ctx.fill(Path(ellipseIn: CGRect(x: kx - r, y: yy + 6 - r, width: 2 * r, height: 2 * r)), with: .color(Theme.coral))
+                        ctx.stroke(Path(ellipseIn: CGRect(x: kx - r, y: yy + 6 - r, width: 2 * r, height: 2 * r)), with: .color(.white), lineWidth: w * 0.4)
+                    }
+                    let label = ctx.resolve(Text(low ? "▲ JUMP ▲" : "▼ DUCK ▼").font(.system(size: sz.height * 0.04, weight: .black, design: .rounded)).foregroundColor(.white))
+                    ctx.draw(label, at: CGPoint(x: sz.width * 0.2, y: low ? yy - sz.height * 0.05 : yy + sz.height * 0.05))
+                }
+                // The two kids holding the band, hands at band height.
+                holder("KidA", side: kid).position(x: kid * 0.3, y: yy + kid * 0.25)
+                holder("KidB", side: kid).position(x: sz.width - kid * 0.3, y: yy + kid * 0.25)
+            }
+            .frame(width: sz.width, height: sz.height)
+        }
+        .allowsHitTesting(false)
+    }
+
+    private func holder(_ name: String, side: CGFloat) -> some View {
+        Image(name)
+            .resizable()
+            .interpolation(.high)
+            .scaledToFit()
+            .frame(width: side, height: side)
+            .offset(y: solid ? CGFloat(sin(time * 6)) * side * 0.02 : 0)
+            .opacity(solid ? 1 : 0.7)
+    }
+}
+
+// MARK: - Super Save
+
+/// Where a ball is about to land: a ring in the keeper's color.
+struct TargetRing: View {
+    let color: Color
+    let solid: Bool
     let time: Double
 
     var body: some View {
-        Canvas { ctx, sz in
-            let yy = y * sz.height
-            let kx = knotX * sz.width
-            // The band dips a little where the knot is, like a stretched rubber band.
-            var path = Path()
-            path.move(to: CGPoint(x: 0, y: yy))
-            path.addQuadCurve(to: CGPoint(x: sz.width, y: yy), control: CGPoint(x: kx, y: yy + (solid ? 18 : 6)))
-            let colors: [Color] = [Theme.coral, Theme.sun, Theme.mint, Color(red: 0.35, green: 0.6, blue: 1)]
-            let w = sz.height * 0.018
-            ctx.stroke(path, with: .color(.white), style: StrokeStyle(lineWidth: w * 1.8, lineCap: .round))
-            ctx.stroke(path, with: .linearGradient(Gradient(colors: colors + colors), startPoint: .zero, endPoint: CGPoint(x: sz.width, y: 0)),
-                       style: StrokeStyle(lineWidth: w, lineCap: .round, dash: solid ? [] : [w * 2, w * 1.5]))
-            // Knot and arrow saying what to do.
-            if solid {
-                let r = w * 2.2
-                ctx.fill(Path(ellipseIn: CGRect(x: kx - r, y: yy + 6 - r, width: 2 * r, height: 2 * r)), with: .color(Theme.coral))
-                ctx.stroke(Path(ellipseIn: CGRect(x: kx - r, y: yy + 6 - r, width: 2 * r, height: 2 * r)), with: .color(.white), lineWidth: w * 0.4)
+        GeometryReader { g in
+            let s = min(g.size.width, g.size.height)
+            ZStack {
+                Circle().fill(color.opacity(solid ? 0.25 : 0.12))
+                Circle().stroke(color, style: StrokeStyle(lineWidth: s * 0.09, dash: solid ? [] : [s * 0.14, s * 0.1]))
+                Circle().stroke(Color.white, lineWidth: s * 0.03).padding(s * 0.09)
+                Image(systemName: "hand.raised.fill")
+                    .font(.system(size: s * 0.38, weight: .black))
+                    .foregroundStyle(.white)
+                    .shadow(color: Theme.navy.opacity(0.5), radius: 0, x: 0, y: s * 0.02)
             }
-            let label = ctx.resolve(Text(low ? "▲ JUMP ▲" : "▼ DUCK ▼").font(.system(size: sz.height * 0.04, weight: .black, design: .rounded)).foregroundColor(.white))
-            ctx.draw(label, at: CGPoint(x: sz.width * 0.12, y: low ? yy - sz.height * 0.05 : yy + sz.height * 0.05))
+            .frame(width: s, height: s)
+            .scaleEffect(solid ? 1 + 0.06 * CGFloat(sin(time * 9)) : 1)
         }
-        .allowsHitTesting(false)
+    }
+}
+
+// MARK: - Pop-Up Pals
+
+/// A pal popping out of its hole (a rendered Kenney model). Bopped pals squash; spiky ones flash red.
+struct PalView: View {
+    let sprite: String
+    let rise: Double
+    let state: Int
+    let time: Double
+
+    var body: some View {
+        GeometryReader { g in
+            let s = min(g.size.width, g.size.height)
+            ZStack(alignment: .bottom) {
+                // The hole.
+                Ellipse().fill(Color(red: 0.25, green: 0.16, blue: 0.1).opacity(0.85))
+                    .frame(width: s * 0.86, height: s * 0.26)
+                    .overlay(Ellipse().stroke(Color(red: 0.5, green: 0.33, blue: 0.2), lineWidth: s * 0.04))
+                    .offset(y: -s * 0.02)
+                // The pal, rising out of it.
+                Image(sprite)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFit()
+                    .frame(width: s * 0.78, height: s * 0.78)
+                    .scaleEffect(x: state == 0 ? 1 : 1.2, y: state == 0 ? 1 : 0.7, anchor: .bottom)
+                    .colorMultiply(state == 2 ? Color(red: 1, green: 0.45, blue: 0.45) : .white)
+                    .offset(y: -s * 0.12 + s * 0.7 * CGFloat(1 - rise))
+                    .frame(width: s, height: s * 0.9, alignment: .bottom)
+                    .clipped()
+                    .offset(y: -s * 0.1)
+            }
+            .frame(width: s, height: s)
+        }
+    }
+}
+
+// MARK: - Rocket Pump
+
+/// A player's rocket (Kenney Space Kit parts, rendered) with its fuel gauge and green zone beside it. At the
+/// snapshot a rocket in the zone lifts off; an overfilled one wobbles.
+struct RocketView: View {
+    let fuel: Double
+    let zoneLo: Double
+    let zoneHi: Double
+    let color: Color
+    let gauge: Bool
+    let state: Int
+    let sprite: String
+    let time: Double
+    let scale: CGFloat
+
+    var body: some View {
+        GeometryReader { g in
+            let w = g.size.width, h = g.size.height
+            let barW = w * 0.2, barH = h * 0.9
+            HStack(alignment: .bottom, spacing: w * 0.06) {
+                ZStack(alignment: .bottom) {
+                    // Exhaust: bigger with more fuel, huge on lift-off.
+                    Image(systemName: "flame.fill")
+                        .font(.system(size: h * (state == 1 ? 0.4 : 0.12 + 0.18 * min(1, fuel)), weight: .black))
+                        .foregroundStyle(LinearGradient(colors: [Theme.sun, .orange, .red], startPoint: .top, endPoint: .bottom))
+                        .rotationEffect(.degrees(180))
+                        .opacity(fuel > 0.02 || state == 1 ? 1 : 0)
+                        .offset(y: h * 0.12)
+                    Image(sprite)
+                        .resizable()
+                        .interpolation(.high)
+                        .scaledToFit()
+                        .frame(height: h * 0.85)
+                        .rotationEffect(.degrees(state == 2 ? 12 * sin(time * 30) : 1.5 * sin(time * 20) * min(1, fuel)))
+                }
+                .offset(y: state == 1 ? -h * 0.35 : 0)
+                if gauge {
+                    ZStack(alignment: .bottom) {
+                        Capsule().fill(Theme.navy.opacity(0.7))
+                        // The green zone.
+                        Rectangle().fill(Theme.mint.opacity(0.85))
+                            .frame(height: barH * CGFloat(max(0, zoneHi - zoneLo)))
+                            .offset(y: -barH * CGFloat(max(0, zoneLo)))
+                        // The fuel level, in the player's color.
+                        Rectangle().fill(color)
+                            .frame(height: max(2, barH * 0.025))
+                            .offset(y: -barH * CGFloat(min(1, max(0, fuel))))
+                        Capsule().fill(color.opacity(0.45))
+                            .frame(height: barH * CGFloat(min(1, max(0, fuel))))
+                    }
+                    .frame(width: barW, height: barH)
+                    .clipShape(Capsule())
+                    .overlay(Capsule().stroke(Color.white, lineWidth: max(2, 3 * scale)))
+                } else {
+                    // Blind finish: the gauge is hidden.
+                    Capsule().fill(Theme.navy.opacity(0.7))
+                        .overlay(Text("?").font(Theme.font(barW * 0.9, .black)).foregroundStyle(.white).fixedSize())
+                        .frame(width: barW, height: barH)
+                        .overlay(Capsule().stroke(Color.white, lineWidth: max(2, 3 * scale)))
+                }
+            }
+            .frame(width: w, height: h, alignment: .bottom)
+        }
     }
 }
