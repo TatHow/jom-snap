@@ -389,6 +389,57 @@ struct ThemeField: View {
     }
 }
 
+/// A number of seconds typed in (Kelvin, 2026-12-11: "1.5 1.8 2.5 seconds"), in a small white well with an "s".
+/// Anything outside `range`, or not a number, goes back to the last good value when typing ends. A comma works
+/// as the decimal point too. The number pad has no return key, so a tick button ends typing.
+struct SecondsField: View {
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    @State private var text = ""
+    @FocusState private var typing: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 2) {
+                TextField("3", text: $text)
+                    .keyboardType(.decimalPad)
+                    .focused($typing)
+                    .multilineTextAlignment(.trailing)
+                    .frame(width: 52)
+                Text("s")
+            }
+            .font(Theme.font(20, .black))
+            .foregroundStyle(Theme.navy)
+            .padding(.horizontal, 14).padding(.vertical, 8)
+            .background(Capsule().fill(Color.white).shadow(color: Theme.navy.opacity(0.3), radius: 0, x: 0, y: 3))
+            .overlay(Capsule().stroke(typing ? Theme.coral : Color.clear, lineWidth: 3))
+            .onTapGesture { typing = true }
+            if typing {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 15, weight: .black)).foregroundStyle(.white)
+                    .frame(width: 34, height: 34)
+                    .background(Circle().fill(Theme.mint))
+                    .onTapGesture { typing = false }
+            }
+        }
+        .onAppear { text = GameSettings.secondsText(value) }
+        .onChange(of: text) { _, t in
+            // Saved as soon as it reads as a good number, so leaving the page mid-edit keeps it.
+            if let v = Self.parse(t), range.contains(v) { value = v }
+        }
+        .onChange(of: typing) { _, now in
+            if !now { text = GameSettings.secondsText(value) }
+        }
+    }
+
+    /// A typed number, to a tenth of a second.
+    static func parse(_ t: String) -> Double? {
+        let clean = t.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
+        guard let v = Double(clean), v.isFinite else { return nil }
+        return (v * 10).rounded() / 10
+    }
+}
+
 struct ThemeNote: View {
     let text: String
     var body: some View {
@@ -481,7 +532,7 @@ struct HomePanel: View {
                 ? "Who's playing? Stand in front of the camera and look at it. Only saved players can play: add anyone new with New player first."
                 : "Found: \(GameEngine.joined(team.map(\.name))). Let's play! locks them in. Anyone not found stays out."
         case .setup:
-            return "Players: \(GameEngine.joined(engine.players.map(\.name))). Nobody else can join until Change players. The crown player picks a game with their hand, or tap one here."
+            return "Players: \(GameEngine.joined(engine.players.map(\.name))). Nobody else can join until Change players. P1 picks a game with their hand, or tap one here."
         case .results: return "Match over."
         default: return "Round \(engine.round + 1) of \(engine.totalRounds)"
         }
@@ -585,7 +636,6 @@ struct WhosWhoCard: View {
             ForEach(engine.players) { p in
                 ThemeRow(label: p.profileName ?? "Not playing", detail: engine.manualProfiles.contains(p.id) ? "Set by hand" : nil) {
                     HStack(spacing: 6) {
-                        if engine.mainPlayer?.id == p.id { Image(systemName: "crown.fill").foregroundStyle(Theme.sun) }
                         if p.profileID != nil {
                             AvatarView(player: p, size: 44)
                         } else {
@@ -623,8 +673,8 @@ struct SettingsPanel: View {
                              minus: { engine.settings.roundsPerMatch = max(3, engine.settings.roundsPerMatch - 1) },
                              plus: { engine.settings.roundsPerMatch = min(10, engine.settings.roundsPerMatch + 1) })
             }
-            ThemeRow(label: "Hold to pick", detail: "Hand time on a tile") {
-                ThemeChoice(options: [2.0, 3.0, 4.0, 5.0], selection: $engine.settings.pointerHold) { "\(Int($0)) s" }
+            ThemeRow(label: "Hold to pick", detail: "Seconds a hand stays on a tile, 1 to 10") {
+                SecondsField(value: $engine.settings.pointerHold, range: GameSettings.holdRange)
             }
             ThemeRow(label: "Music") { ThemeToggle(isOn: $music.enabled) }
             ThemeRow(label: "Announcer voice") { ThemeToggle(isOn: $engine.settings.announcer) }
@@ -680,7 +730,7 @@ struct SettingsPanel: View {
             }
         }
         ThemeCard(title: "How to play", color: Theme.sun) {
-            ThemeNote(text: "The crown player (highest on the players list who is in frame) runs the game. On the staging and results screens, hold your right hand on a tile or an arrow to pick it (3 seconds to start with; change it under Hold to pick). Between rounds, cross your forearms in an X for 2 seconds to pause, or hold a T-pose to skip. Anyone raises both hands to carry on.")
+            ThemeNote(text: "P1 (the highest on the players list who is in frame) runs the game. On the staging and results screens, hold your right hand on a tile or an arrow to pick it (3 seconds to start with; type another time under Hold to pick, like 1.5). Between rounds, P1 crosses their forearms in an X for 2 seconds to pause, or holds a T-pose to skip. After a pause, anyone raises both hands to carry on.")
             ThemeNote(text: "Music: CC0 tracks from OpenGameArt.org by cynicmusic, CleytonKauffman, Zane Little Music, Of Far Different Nature, Juhani Junkala and celestialghost8. Art: CC0 3D models by Kenney (kenney.nl).")
             ThemeNote(text: "Privacy: all camera processing stays on this iPhone. Saved players (name, picture and face signatures) stay on this iPhone and can be deleted any time. Snapshots are saved only when you tap Save.")
         }
@@ -719,7 +769,7 @@ struct PlayersPanel: View {
     let push: (PanelPage) -> Void
 
     var body: some View {
-        ThemeNote(text: "Only saved players can play: add everyone here first. Order = priority. The highest player in frame is the main player (crown) and runs the game. Anyone lower, kids included, takes over when nobody higher is playing. Press and drag a card to move it. Tap a card to edit it.")
+        ThemeNote(text: "Only saved players can play: add everyone here first. Order = priority. The highest player in frame is P1 and runs the game. Anyone lower, kids included, takes over when nobody higher is playing. Press and drag a card to move it. Tap a card to edit it.")
             .padding(.horizontal, 14)
             .background(RoundedRectangle(cornerRadius: 20).fill(Color.white.opacity(0.9)))
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 16)], spacing: 22) {
@@ -781,12 +831,9 @@ struct PlayerCard: View {
         .background(RoundedRectangle(cornerRadius: 26).fill(Color.white).shadow(color: profile.color, radius: 0, x: 0, y: 7))
         .overlay(alignment: .topLeading) {
             ZStack {
-                Circle().fill(rank == 1 ? Theme.sun : Color(red: 0.93, green: 0.91, blue: 0.98))
-                if rank == 1 {
-                    Image(systemName: "crown.fill").font(.system(size: 15, weight: .black)).foregroundStyle(Theme.navy)
-                } else {
-                    Text("\(rank)").font(Theme.font(16, .black)).foregroundStyle(Theme.navy)
-                }
+                // A plain number for everyone: a crown on #1 read as "the winner" (Kelvin, 2026-12-11).
+                Circle().fill(Color(red: 0.93, green: 0.91, blue: 0.98))
+                Text("\(rank)").font(Theme.font(16, .black)).foregroundStyle(Theme.navy)
             }
             .frame(width: 34, height: 34)
             .padding(8)

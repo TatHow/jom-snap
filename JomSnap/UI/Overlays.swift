@@ -231,7 +231,7 @@ struct ResultsOverlay: View {
                     .position(x: size.width / 2, y: size.height - 136 * scale)
             }
 
-            HintCard(text: engine.hint, crown: engine.mainPlayer != nil, scale: scale)
+            HintCard(text: engine.hint, scale: scale)
                 .frame(width: size.width)
                 .position(x: size.width / 2, y: size.height - 46 * scale)
 

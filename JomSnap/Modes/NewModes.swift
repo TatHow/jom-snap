@@ -30,7 +30,6 @@ final class SuperSaveMode: GameMode {
     let kind = ModeKind.superSave
     private(set) var telegraphDuration = 2.6
     private(set) var liveDuration = 6.0
-    var hidesCountdown: Bool { true }
     var quietLiveHUD: Bool { true }
 
     /// One shot at one keeper. It flies from `from` (far away, small) to `target` (full size), arriving `arrive`
@@ -202,7 +201,7 @@ final class SuperSaveMode: GameMode {
         for p in players {
             let mine = shots.filter { $0.keeper == p.id }
             guard !mine.isEmpty else {
-                out[p.id] = RoundResult(note: "Not seen")
+                out[p.id] = RoundResult.notSeen
                 continue
             }
             var r = RoundResult()
@@ -212,6 +211,10 @@ final class SuperSaveMode: GameMode {
             let touched = mine.filter { $0.bomb && $0.result == false }
             // +2 a save (5 balls a round), -2 for touching a bomb.
             r.delta = Judge.capped(saves.count * 2 - touched.count * 2)
+            let ball = mine.first { !$0.bomb }?.sprite ?? "BallRed"
+            r.lines = [ScoreLine(saves.isEmpty ? "No saves" : Judge.count(saves.count, "1 save", "saves"), saves.count * 2, art: ball)]
+            if !missed.isEmpty { r.lines.append(ScoreLine(Judge.count(missed.count, "1 ball got past you", "balls got past you"), 0, symbol: "xmark.circle.fill")) }
+            if !touched.isEmpty { r.lines.append(ScoreLine(Judge.count(touched.count, "You touched a bomb", "bombs touched"), -touched.count * 2, art: "ItemBomb")) }
             r.clean = missed.isEmpty && touched.isEmpty
             r.goodPoints = saves.compactMap(\.at)
             r.hitPoints = touched.compactMap(\.at) + missed.map(\.target)
@@ -390,7 +393,7 @@ final class PopUpPalsMode: GameMode {
             let mine = pops.filter { $0.by == p.id }
             var r = RoundResult()
             guard poses[p.id] != nil || !mine.isEmpty else {
-                out[p.id] = RoundResult(note: "Not seen")
+                out[p.id] = RoundResult.notSeen
                 continue
             }
             r.streakEligible = true
@@ -398,6 +401,10 @@ final class PopUpPalsMode: GameMode {
             let spikes = mine.filter { $0.kind == .spiky }.count
             // +1 a pal, +3 the gold coin, -2 a spiky block, inside 0...10.
             r.delta = Judge.capped(pals + 3 * golds - 2 * spikes)
+            let pal = mine.first { $0.kind == .pal }?.sprite ?? pops.first { $0.kind == .pal }?.sprite
+            r.lines = [ScoreLine(pals == 0 ? "No pals bopped" : "Bopped " + Judge.count(pals, "1 pal", "pals"), pals, art: pal)]
+            if golds > 0 { r.lines.append(ScoreLine(Judge.count(golds, "Gold coin", "gold coins"), 3 * golds, art: PalLook.gold)) }
+            if spikes > 0 { r.lines.append(ScoreLine("Bopped " + Judge.count(spikes, "a spiky saw", "spiky saws"), -2 * spikes, art: PalLook.spiky)) }
             r.clean = spikes == 0 && r.delta >= 6
             r.goodPoints = mine.filter { $0.kind != .spiky }.map(\.center)
             r.hitPoints = mine.filter { $0.kind == .spiky }.map(\.center)
@@ -521,7 +528,7 @@ final class RocketPumpMode: GameMode {
         var out: [Int: RoundResult] = [:]
         for p in players {
             guard let tank = tanks[p.id] else {
-                out[p.id] = RoundResult(note: "Not seen")
+                out[p.id] = RoundResult.notSeen
                 continue
             }
             var r = RoundResult()
@@ -535,6 +542,8 @@ final class RocketPumpMode: GameMode {
             else if miss <= 0.12 { r.delta = 4 }
             else if miss <= 0.18 { r.delta = 3 }
             else { r.delta = f > 0.1 ? 1 : 0 }
+            let words = miss == 0 ? "Fuel in the green: lift off" : (f > hi ? "Too much fuel" : (miss <= 0.18 ? "Nearly enough fuel" : "Not enough fuel"))
+            r.lines = [ScoreLine(words, r.delta, art: sprite)]
             r.clean = miss == 0
             if let pose = poses[p.id] {
                 let hands = [pose[.leftWrist], pose[.rightWrist]].compactMap { $0 }

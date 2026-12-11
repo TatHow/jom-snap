@@ -73,6 +73,135 @@ enum Judge {
 
     /// A round's points stay inside 0...10 in every game.
     static func capped(_ v: Int) -> Int { min(10, max(0, v)) }
+
+    // MARK: Points screen lines
+
+    /// What touched a player, for the points screen: "Bunny bonked your arm".
+    struct Toucher {
+        let name: String
+        let verb: String
+        var art: String?
+        var symbol: String?
+    }
+
+    /// The body the way a dodge counts it: the head loses everything, the body half, each arm or leg 30%.
+    enum Area: CaseIterable {
+        case head, body, leftArm, rightArm, leftLeg, rightLeg
+
+        var parts: [BodyPart] {
+            switch self {
+            case .head: return [.head]
+            case .body: return [.neck, .leftShoulder, .rightShoulder, .leftHip, .rightHip]
+            case .leftArm: return [.leftElbow, .leftWrist]
+            case .rightArm: return [.rightElbow, .rightWrist]
+            case .leftLeg: return [.leftKnee, .leftAnkle]
+            case .rightLeg: return [.rightKnee, .rightAnkle]
+            }
+        }
+
+        /// Plain words: players don't care which arm.
+        var name: String {
+            switch self {
+            case .head: return "head"
+            case .body: return "body"
+            case .leftArm, .rightArm: return "arm"
+            case .leftLeg, .rightLeg: return "leg"
+            }
+        }
+
+        var share: CGFloat {
+            switch self {
+            case .head: return 1
+            case .body: return 0.5
+            default: return 0.3
+            }
+        }
+
+        static func of(_ part: BodyPart) -> Area { allCases.first { $0.parts.contains(part) } ?? .body }
+    }
+
+    /// A dodge round line by line: the dodge's full points, then what each touch took off, adding up to
+    /// `dodgePoints(hit, outOf: total)`. `touched` holds each body part touched and what touched it.
+    static func dodgeLines(_ touched: [BodyPart: Toucher], outOf total: Int, clean: String = "Clean dodge",
+                           base: String = "Dodge") -> [ScoreLine] {
+        let hit = Set(touched.keys)
+        let lost = total - dodgePoints(hit, outOf: total)
+        var lines = [ScoreLine(hit.isEmpty ? clean : base, total, symbol: "checkmark.circle.fill")]
+        guard lost > 0 else { return lines }
+        var areas: [(Area, Toucher)] = []
+        for a in Area.allCases {
+            if let t = a.parts.lazy.compactMap({ touched[$0] }).first { areas.append((a, t)) }
+        }
+        // A touch on the head takes everything, so it's the only line.
+        if let head = areas.first(where: { $0.0 == .head }) { areas = [head] }
+        let shares = spread(lost, weights: areas.map { $0.0.share })
+        for (k, (a, t)) in areas.enumerated() where shares[k] > 0 {
+            lines.append(ScoreLine("\(t.name) \(t.verb) your \(a.name)", -shares[k], art: t.art, symbol: t.symbol))
+        }
+        return lines
+    }
+
+    /// Lines for touches that cost a share each (Hole in the Wall: each body part out of the hole), adding up
+    /// to `lost`.
+    static func touchLines(_ parts: [BodyPart], lost: Int, by t: Toucher) -> [ScoreLine] {
+        guard lost > 0, !parts.isEmpty else { return [] }
+        var areas: [Area] = []
+        var counts: [CGFloat] = []
+        for part in parts {
+            let a = Area.of(part)
+            if let i = areas.firstIndex(where: { $0.name == a.name }) { counts[i] += 1 } else { areas.append(a); counts.append(1) }
+        }
+        let shares = spread(lost, weights: counts)
+        return areas.indices.filter { shares[$0] > 0 }.map { i in
+            ScoreLine("\(t.name) \(t.verb) your \(areas[i].name)", -shares[i], art: t.art, symbol: t.symbol)
+        }
+    }
+
+    /// Splits `total` into whole numbers in proportion to `weights` (largest remainder), adding up exactly.
+    static func spread(_ total: Int, weights: [CGFloat]) -> [Int] {
+        let sum = weights.reduce(0, +)
+        guard total > 0, sum > 0 else { return weights.map { _ in 0 } }
+        let raw = weights.map { CGFloat(total) * $0 / sum }
+        var out = raw.map { Int($0.rounded(.down)) }
+        var left = total - out.reduce(0, +)
+        let order = raw.indices.sorted { raw[$0] - CGFloat(out[$0]) > raw[$1] - CGFloat(out[$1]) }
+        for i in order where left > 0 {
+            out[i] += 1
+            left -= 1
+        }
+        return out
+    }
+
+    /// "2 stars", "Star": a count in words for the points screen.
+    static func count(_ n: Int, _ one: String, _ many: String? = nil) -> String {
+        n == 1 ? one : "\(n) \(many ?? one.lowercased() + "s")"
+    }
+}
+
+/// Names for the game's pictures, for the points screen ("Bunny bonked your arm").
+enum ArtName {
+    private static let names: [String: String] = [
+        "SpaceUfoA": "UFO", "SpaceUfoB": "UFO", "SpaceUfoC": "UFO", "SpaceUfoD": "UFO", "SpaceAstro": "Astronaut",
+        "GiftCubeA": "Present", "GiftCubeB": "Present", "GiftRectA": "Present", "GiftRectB": "Present",
+        "GiftRoundA": "Present", "GiftRoundB": "Present", "SpookyKeeper": "Gravekeeper", "SpookyPumpkinTall": "Pumpkin",
+        "ItemCrateStrong": "Crate", "ItemSpikes": "Spiky saw", "PetPolar": "Polar bear", "IceBlock": "Ice block",
+    ]
+
+    /// "PetBunny" is "Bunny", "FoodWatermelon" is "Watermelon".
+    static func of(_ art: String) -> String {
+        if let n = names[art] { return n }
+        var name = art
+        for prefix in ["Pet", "Food", "Gift", "Space", "Spooky", "Item", "Watcher"] where name.hasPrefix(prefix) {
+            name = String(name.dropFirst(prefix.count))
+            break
+        }
+        // Split "IceBlock" into "Ice block".
+        var out = ""
+        for (i, c) in name.enumerated() {
+            if i > 0 && c.isUppercase { out += " " + c.lowercased() } else { out.append(c) }
+        }
+        return out.isEmpty ? art : out
+    }
 }
 
 extension RoundContext {
@@ -239,17 +368,25 @@ final class HoleInWallMode: GameMode {
         liveDuration = max(1.8, 3.2 - 0.1 * i - 0.06 * r)
         tolerance = 1.3 - 0.035 * CGFloat(ctx.level)
         holes = []
-        let players = ctx.players.filter { $0.pose != nil }
-        if players.isEmpty {
-            let neck = CGPoint(x: 0.5, y: 0.3)
-            holes = [Hole(playerID: -1, neck: neck, segs: segs(neck: neck, h: ctx.unit))]
-        }
-        for p in players {
+        // One hole per player (Kelvin, 2026-12-11), in front of where each one stands and sized to them. Someone
+        // the camera can't see this moment still gets a hole, in a free spot, and holes that would run into one
+        // big hole are moved apart, so every player can see their own (it's outlined in their color).
+        var spots: [(id: Int, neck: CGPoint, h: CGFloat)] = []
+        for p in ctx.players {
             guard let pose = p.pose else { continue }
-            let h = Judge.bodyHeight(pose, aspect: aspect, fallback: ctx.unit)
-            let neck = pose[.neck] ?? pose.shoulderMid ?? pose.center
-            holes.append(Hole(playerID: p.id, neck: neck, segs: segs(neck: neck, h: h)))
+            spots.append((p.id, pose[.neck] ?? pose.shoulderMid ?? pose.center, Judge.bodyHeight(pose, aspect: aspect, fallback: ctx.unit)))
         }
+        let neckY: CGFloat = spots.isEmpty ? 0.3 : spots.map { $0.neck.y }.reduce(0, +) / CGFloat(spots.count)
+        for p in ctx.players where p.pose == nil {
+            let xs = spots.map { $0.neck.x }
+            let free = stride(from: CGFloat(0.15), through: 0.85, by: 0.05).max { a, b in
+                (xs.map { abs($0 - a) }.min() ?? 1) < (xs.map { abs($0 - b) }.min() ?? 1)
+            } ?? 0.5
+            spots.append((p.id, CGPoint(x: free, y: neckY), ctx.unit))
+        }
+        if spots.isEmpty { spots = [(-1, CGPoint(x: 0.5, y: 0.3), ctx.unit)] }
+        spots = Self.apart(spots, aspect: aspect, wide: template.points.values.map { abs($0.x) }.max() ?? 0.3)
+        holes = spots.map { Hole(playerID: $0.id, neck: $0.neck, segs: segs(neck: $0.neck, h: $0.h)) }
         // Sliding holes: a small step on stages 5 and 6, a big one from stage 7, a little more each round.
         slide = 0
         if ctx.level >= 4 {
@@ -259,6 +396,34 @@ final class HoleInWallMode: GameMode {
             let dir: CGFloat = fitsRight && fitsLeft ? (Bool.random() ? 1 : -1) : (fitsRight ? 1 : -1)
             slide = step * dir
         }
+    }
+
+    /// Moves holes sideways, as little as possible, so that neighbors don't overlap into one big hole: each is
+    /// about `wide` body heights to either side of its neck (plus the limb's thickness). Kept inside the screen.
+    private static func apart(_ spots: [(id: Int, neck: CGPoint, h: CGFloat)], aspect: CGFloat, wide: CGFloat) -> [(id: Int, neck: CGPoint, h: CGFloat)] {
+        guard spots.count > 1 else { return spots }
+        var list = spots.sorted { $0.neck.x < $1.neck.x }
+        func half(_ i: Int) -> CGFloat { (wide + 0.07) * list[i].h / max(0.2, aspect) }
+        for _ in 0..<12 {
+            var moved = false
+            for i in 1..<list.count {
+                let gap = (half(i - 1) + half(i)) * 0.85
+                let d = list[i].neck.x - list[i - 1].neck.x
+                if d < gap {
+                    let push = (gap - d) / 2
+                    list[i - 1].neck.x -= push
+                    list[i].neck.x += push
+                    moved = true
+                }
+            }
+            // Back inside the screen, keeping the order.
+            for i in list.indices {
+                let m = min(0.45, half(i))
+                list[i].neck.x = clamp(list[i].neck.x, m, 1 - m)
+            }
+            if !moved { break }
+        }
+        return list
     }
 
     /// The cut-out: thick capsules along the template's bones, a round head and a wide torso.
@@ -297,10 +462,11 @@ final class HoleInWallMode: GameMode {
     func items(phase: RoundPhase, progress: Double) -> [DrawItem] {
         let dx = shift(phase, progress)
         let all = holes.map { $0.segs.map { $0.moved(dx) } }
+        let owners = holes.map(\.playerID)
         switch phase {
-        case .telegraph: return [.wall(holes: all, approach: 0, solid: false, look: look)]
-        case .live: return [.wall(holes: all, approach: progress, solid: true, look: look)]
-        case .frozen: return [.wall(holes: all, approach: 1, solid: true, look: look)]
+        case .telegraph: return [.wall(holes: all, owners: owners, approach: 0, solid: false, look: look)]
+        case .live: return [.wall(holes: all, owners: owners, approach: progress, solid: true, look: look)]
+        case .frozen: return [.wall(holes: all, owners: owners, approach: 1, solid: true, look: look)]
         }
     }
 
@@ -309,7 +475,7 @@ final class HoleInWallMode: GameMode {
         var out: [Int: RoundResult] = [:]
         for p in players {
             guard let pose = poses[p.id] else {
-                out[p.id] = RoundResult(note: "Not seen")
+                out[p.id] = RoundResult.notSeen
                 continue
             }
             // Your own hole if you have one, otherwise the nearest.
@@ -321,6 +487,7 @@ final class HoleInWallMode: GameMode {
             var r = RoundResult()
             r.streakEligible = true
             var inside = 0, counted = 0
+            var bumped: [BodyPart] = []
             for part in parts {
                 let pts = part.joints.compactMap { pose[$0] }
                 guard !pts.isEmpty else { continue }  // Hidden points are not scored.
@@ -331,10 +498,18 @@ final class HoleInWallMode: GameMode {
                     r.goodPoints += pts
                 } else {
                     r.hitPoints += pts
+                    bumped.append(part)
                 }
             }
             // Every body part through the hole is worth a share of 10.
             r.delta = counted == 0 ? 0 : Judge.scaled(CGFloat(inside) / CGFloat(counted), outOf: 10)
+            if counted == 0 {
+                r.lines = [ScoreLine("Couldn't see your body", 0, symbol: "eye.slash.fill")]
+            } else {
+                r.lines = [ScoreLine(bumped.isEmpty ? "Perfect fit" : "Through the hole", 10, symbol: "checkmark.circle.fill")]
+                r.lines += Judge.touchLines(bumped, lost: 10 - r.delta,
+                                            by: Judge.Toucher(name: "The wall", verb: "bumped", symbol: "square.grid.3x2.fill"))
+            }
             if counted >= 4 && inside == counted {
                 r.clean = true
                 r.note = "Perfect fit!"
@@ -363,7 +538,6 @@ final class LaserGridMode: GameMode {
     let kind = ModeKind.laserGrid
     private(set) var telegraphDuration = 2.5
     private(set) var liveDuration = 4.0
-    var hidesCountdown: Bool { true }
 
     private enum Motion { case horizontal, vertical, spin }
     /// A beam. Blinking ones (stage 5 on) are on for `on` seconds, then off for `off`, and only zap while on.
@@ -395,8 +569,8 @@ final class LaserGridMode: GameMode {
         thick = (0.013 + 0.0006 * CGFloat(i)) * ctx.hf
         margin = ctx.unit * 0.03
         telegraphDuration = max(1.8, 2.4 - 0.04 * Double(i)) + ctx.settings.tvDelay
-        // The snapshot fires at a random moment.
-        liveDuration = Double.random(in: 2.0...(3.4 + min(2.0, Double(r) * 0.3)))
+        // The lasers fire on SNAP!, at the end of "Joooom" (Kelvin, 2026-12-11), a little sooner stage by stage.
+        liveDuration = max(2.4, 3.8 - 0.1 * Double(i) - 0.05 * Double(r))
         // More beams and faster ones stage by stage; spinners from stage 3 (two from stage 7), blinkers from stage 5.
         let count = min(6, 2 + i / 3 + r / 2)
         let speedUp = 1 + CGFloat(i) * 0.08 + CGFloat(r) * 0.05
@@ -455,7 +629,8 @@ final class LaserGridMode: GameMode {
         case .live: t = telegraphDuration + progress * liveDuration
         case .frozen: t = endTime
         }
-        return beams.map { .laser(seg($0, t: t), solid: phase != .telegraph && isOn($0, t), hue: hue) }
+        // Only the emitters and dotted lines until the snap; the beams fire on SNAP!.
+        return beams.map { .laser(seg($0, t: t), armed: phase != .telegraph && isOn($0, t), fire: phase == .frozen && isOn($0, t), hue: hue) }
     }
 
     func judge(poses: [Int: Pose], outlines: [Int: [CGPoint]], players: [Player], settings: GameSettings) -> [Int: RoundResult] {
@@ -465,7 +640,7 @@ final class LaserGridMode: GameMode {
         var out: [Int: RoundResult] = [:]
         for p in players {
             guard let pose = poses[p.id] else {
-                out[p.id] = RoundResult(note: "Not seen")
+                out[p.id] = RoundResult.notSeen
                 continue
             }
             let hit = Judge.partsHit(pose, parts: parts) { pt in finals.contains { $0.distance(to: pt, aspect: aspect) <= $0.r + margin } }
@@ -473,6 +648,8 @@ final class LaserGridMode: GameMode {
             r.streakEligible = true
             r.hitPoints = Judge.points(hit, pose)
             r.delta = Judge.dodgePoints(hit, outOf: 10)
+            let laser = Judge.Toucher(name: "A laser", verb: "zapped", symbol: "bolt.fill")
+            r.lines = Judge.dodgeLines(Dictionary(uniqueKeysWithValues: hit.map { ($0, laser) }), outOf: 10)
             r.clean = hit.isEmpty
             if hit.isEmpty {
                 r.note = "Untouched!"
@@ -487,7 +664,7 @@ final class LaserGridMode: GameMode {
     func banner(phase: RoundPhase) -> String {
         switch phase {
         case .telegraph: return beams.contains { $0.on > 0 } ? "Watch the blinking ones..." : "Lasers warming up..."
-        case .live: return "DON'T GET ZAPPED!"
+        case .live: return "STAY OFF THE LINES!"
         case .frozen: return "ZAP!"
         }
     }
@@ -612,13 +789,14 @@ final class MirrorMeMode: GameMode {
         var copies: [Int] = []
         for p in players where p.id != leaderID {
             guard let pose = poses[p.id] else {
-                out[p.id] = RoundResult(note: "Not seen")
+                out[p.id] = RoundResult.notSeen
                 continue
             }
             var r = RoundResult()
             r.streakEligible = true
             guard let s = PoseMatch.similarity(target, PoseMatch.hu(pose, aspect: aspect), upper: upper) else {
                 r.note = "Can't see your arms!"
+                r.lines = [ScoreLine("Couldn't see your arms", 0, symbol: "eye.slash.fill")]
                 out[p.id] = r
                 copies.append(0)
                 continue
@@ -630,10 +808,13 @@ final class MirrorMeMode: GameMode {
                 // Each pose is worth 5.
                 let first = grade(firstScores[p.id] ?? 0)
                 r.delta = Judge.scaled(first, outOf: 5) + Judge.scaled(now, outOf: 5)
+                r.lines = [ScoreLine("First pose copied", Judge.scaled(first, outOf: 5), symbol: "figure.arms.open"),
+                           ScoreLine("Second pose copied", Judge.scaled(now, outOf: 5), symbol: "figure.arms.open")]
                 r.clean = first >= 1 && now >= 1
                 r.note = r.clean ? "Both poses perfect!" : (r.delta >= 6 ? "Good double!" : "Hmm, not quite!")
             } else {
                 r.delta = Judge.scaled(now, outOf: 10)
+                r.lines = [ScoreLine(now >= 1 ? "Perfect copy" : "Copied the pose", r.delta, symbol: "figure.arms.open")]
                 r.clean = now >= 1
                 r.note = r.clean ? "Perfect mirror!" : (now >= 0.6 ? "Close copy!" : "Hmm, not quite!")
             }
@@ -644,6 +825,7 @@ final class MirrorMeMode: GameMode {
             // The leader scores the copiers' average: a pose others can copy beats a weird one.
             var r = RoundResult()
             r.delta = copies.isEmpty ? 0 : Int((Double(copies.reduce(0, +)) / Double(copies.count)).rounded())
+            r.lines = [ScoreLine("Leader: how well they copied you", r.delta, symbol: "person.2.fill")]
             r.goodPoints = poses[id].map { Array($0.points.values) } ?? []
             r.note = r.delta >= 6 ? "Great pose, leader!" : "Too tricky to copy!"
             out[id] = r
@@ -799,9 +981,14 @@ final class PaintSplatMode: GameMode {
             r.hitPoints = w + k
             // +2 for your color, -1 for the wrong one, -2 for ink, inside 0...10.
             r.delta = Judge.capped(g.count * 2 - w.count - k.count * 2)
+            let mine = team(of: p.id)
+            if !g.isEmpty { r.lines.append(ScoreLine("Popped \(g.count) of your color", g.count * 2, art: Self.ballArt[mine % 2])) }
+            if !w.isEmpty { r.lines.append(ScoreLine("Popped \(w.count) of the other color", -w.count, art: Self.ballArt[(mine + 1) % 2])) }
+            if !k.isEmpty { r.lines.append(ScoreLine("Popped \(k.count) black ink", -k.count * 2, art: Self.inkArt)) }
             r.streakEligible = poses[p.id] != nil || !(g.isEmpty && w.isEmpty && k.isEmpty)
             if g.isEmpty && w.isEmpty && k.isEmpty {
                 r.note = poses[p.id] == nil ? "Not seen" : "No splats!"
+                r.lines = [poses[p.id] == nil ? .notSeen() : ScoreLine("No paint popped", 0, art: Self.ballArt[mine % 2])]
             } else if w.isEmpty && k.isEmpty {
                 r.clean = g.count >= 3
                 r.note = g.count >= 5 ? "Splat-tastic!" : "\(g.count) splats!"
@@ -931,7 +1118,7 @@ final class HotPotatoMode: GameMode {
         var out: [Int: RoundResult] = [:]
         for p in players {
             guard let pose = poses[p.id], let head = pose.head else {
-                out[p.id] = RoundResult(note: "Not seen")
+                out[p.id] = RoundResult.notSeen
                 continue
             }
             var r = RoundResult()
@@ -941,6 +1128,10 @@ final class HotPotatoMode: GameMode {
             let landed = landings[p.id] ?? 0, got = min(landed, escapes[p.id] ?? 0)
             let escapePoints = landed == 0 ? 3 : Int((3 * Double(got) / Double(landed)).rounded())
             r.delta = (boom ? 0 : 7) + escapePoints
+            r.lines = [boom ? ScoreLine("Under the \(ArtName.of(look.sprite).lowercased()) at the BOOM", 0, art: look.sprite)
+                            : ScoreLine("Safe at the BOOM", 7, symbol: "checkmark.shield.fill"),
+                       landed == 0 ? ScoreLine("It never landed on you", 3, symbol: "figure.run")
+                                   : ScoreLine("Got out from under it \(got) of \(landed)", escapePoints, symbol: "figure.run")]
             r.clean = !boom && got == landed
             if boom {
                 r.lostLife = true
@@ -1137,8 +1328,7 @@ final class RubberBandMode: GameMode {
         for p in players {
             var r = RoundResult()
             guard var ts = tries[p.id], let ref = refs[p.id] else {
-                r.note = "Not seen"
-                out[p.id] = r
+                out[p.id] = .notSeen
                 continue
             }
             r.streakEligible = true
@@ -1150,12 +1340,19 @@ final class RubberBandMode: GameMode {
             // One band: cleared 8, with room to spare 10, nearly 3. Two bands: half of that each.
             let single = ts.count == 1
             var points = 0, cleared = 0
-            for t in ts {
+            for (k, t) in ts.enumerated() {
+                let low = passes[k].level.low
+                let move = low ? "Jumped over" : "Ducked under"
                 if t.best >= 1 {
                     cleared += 1
-                    points += t.best >= 1.5 ? (single ? 10 : 5) : (single ? 8 : 4)
+                    let v = t.best >= 1.5 ? (single ? 10 : 5) : (single ? 8 : 4)
+                    points += v
+                    r.lines.append(ScoreLine(t.best >= 1.5 ? "\(move) with room to spare" : "\(move) the band", v, symbol: low ? "figure.jumprope" : "arrow.down.circle.fill"))
                 } else if t.best >= 0.6 {
                     points += single ? 3 : 2
+                    r.lines.append(ScoreLine("Nearly cleared the band", single ? 3 : 2, symbol: "hand.thumbsup.fill"))
+                } else {
+                    r.lines.append(ScoreLine("The band caught you", 0, symbol: "exclamationmark.triangle.fill"))
                 }
             }
             r.delta = points
@@ -1315,7 +1512,7 @@ final class TeamShapeMode: GameMode {
         var out: [Int: RoundResult] = [:]
         for p in players {
             guard poses[p.id] != nil else {
-                out[p.id] = RoundResult(note: "Not seen")
+                out[p.id] = RoundResult.notSeen
                 continue
             }
             var r = RoundResult()
@@ -1324,6 +1521,10 @@ final class TeamShapeMode: GameMode {
             let mine = dots.indices.filter { owner[$0] == p.id }
             let personal = min(1, CGFloat(mine.count) / max(1, fairShare))
             r.delta = Judge.capped(Int((6 * filled + 4 * personal).rounded()))
+            // The two parts, rounded so they add up to the round's points.
+            let own = min(r.delta, Int((4 * personal).rounded()))
+            r.lines = [ScoreLine("Team shape \(Int(filled * 100))% full", r.delta - own, symbol: "person.3.fill"),
+                       ScoreLine("You covered \(mine.count) \(ArtName.of(token).lowercased())\(mine.count == 1 ? "" : "s")", own, art: token)]
             r.goodPoints = mine.map { CGPoint(x: dots[$0].x + drift, y: dots[$0].y) }
             r.clean = filled >= 0.85
             r.note = r.clean ? "Shape nailed!" : "\(Int(filled * 100))% filled"
@@ -1464,12 +1665,15 @@ final class RhythmDodgeMode: GameMode {
             var r = RoundResult()
             let c = clean[p.id] ?? 0, m = misses[p.id] ?? 0
             guard c + m > 0 else {
-                out[p.id] = RoundResult(note: "Not seen")
+                out[p.id] = RoundResult.notSeen
                 continue
             }
             r.streakEligible = true
             // +1 for every slam dodged (8 a round), +2 for dodging them all.
             r.delta = Judge.capped(c + (m == 0 ? 2 : 0))
+            r.lines = [ScoreLine("Dodged " + Judge.count(c, "1 slam", "slams"), c, symbol: "checkmark.circle.fill")]
+            if m == 0 { r.lines.append(ScoreLine("Full combo", 2, symbol: "flame.fill")) }
+            else { r.lines.append(ScoreLine(Judge.count(m, "A " + ArtName.of(crate).lowercased() + " got you", ArtName.of(crate).lowercased() + "s got you"), 0, art: crate)) }
             r.hitPoints = hitAt[p.id] ?? []
             r.clean = m == 0
             r.note = m == 0 ? "Full combo!" : "\(c)/\(c + m) beats"
@@ -1645,9 +1849,11 @@ final class BossBattleMode: GameMode {
             r.goodPoints = hits.compactMap(\.hitAt)
             // Up to 3 weak spots at +2, and 4 for dodging the slam (body parts cost a share, like every dodge).
             let punch = min(3, hits.count) * 2
+            let punchLine = ScoreLine(Judge.count(min(3, hits.count), "Weak spot hit", "weak spots hit"), punch, symbol: "burst.fill")
             guard let pose = poses[p.id] else {
                 r.delta = punch
                 r.note = "Not seen"
+                r.lines = [.notSeen()] + (punch > 0 ? [punchLine] : [])
                 out[p.id] = r
                 continue
             }
@@ -1655,6 +1861,8 @@ final class BossBattleMode: GameMode {
             r.streakEligible = true
             r.hitPoints = Judge.points(bonk, pose)
             r.delta = punch + Judge.dodgePoints(bonk, outOf: 4)
+            let blast = Judge.Toucher(name: "The \(look.name.lowercased())'s slam", verb: "hit", art: look.sprite)
+            r.lines = (punch > 0 ? [punchLine] : []) + Judge.dodgeLines(Dictionary(uniqueKeysWithValues: bonk.map { ($0, blast) }), outOf: 4, clean: "Dodged the slam", base: "Slam dodge")
             r.clean = bonk.isEmpty && !hits.isEmpty
             if beaten {
                 r.note = "Boss down!"

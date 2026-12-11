@@ -50,8 +50,6 @@ final class GameEngine: ObservableObject {
     @Published private(set) var toast: String?
     @Published private(set) var round = 0
     @Published private(set) var totalRounds = 6
-    /// Players who raised both hands on the how-to-play screen.
-    @Published private(set) var introReady: Set<Int> = []
     /// Like a console dock: AirPlay on = TV mode (full body), AirPlay off = tabletop mode on the phone's screen.
     @Published var tvConnected = false {
         didSet {
@@ -283,13 +281,9 @@ final class GameEngine: ObservableObject {
         case .setup:
             updateSetup(now)
         case .modeIntro:
-            // How-to-play screen: everyone raises both hands when ready, or it starts by itself.
-            for p in activePlayers where !introReady.contains(p.id) && fired(.handsUp, p, hold: 0.6) {
-                introReady.insert(p.id)
-                SoundFX.shared.good()
-            }
-            let allReady = !activePlayers.isEmpty && activePlayers.allSatisfy { introReady.contains($0.id) }
-            if (allReady && elapsed >= 1.5) || elapsed >= phaseDuration { startRound() }
+            // The how-to-play screen starts the game by itself. "Raise both hands when ready" is gone: it didn't
+            // speed anything up in play (Kelvin, 2026-12-11). P1's T-pose still skips it.
+            if elapsed >= phaseDuration { startRound() }
         case .telegraph:
             mode.tick(phase: .telegraph, elapsed: elapsed, players: activePlayers)
             items = mode.items(phase: .telegraph, progress: progress)
@@ -1052,12 +1046,13 @@ final class GameEngine: ObservableObject {
     /// Width / height of the screen players are looking at (the TV, or the phone in tabletop mode).
     /// Set by the game view; used to turn camera positions into screen positions for the hand pointer.
     @Published var viewAspect: CGFloat = 16.0 / 9.0
-    /// Seconds the main player's hand has to stay on a choice to pick it (Settings: Hold to pick).
-    var pickHold: Double { max(1, settings.pointerHold) }
-    /// "3 seconds", for hints.
+    /// Seconds the main player's hand has to stay on a choice to pick it (Settings: Hold to pick, typed in, so
+    /// 1.5 or 1.8 work too: Kelvin, 2026-12-11).
+    var pickHold: Double { GameSettings.holdRange.contains(settings.pointerHold) ? settings.pointerHold : 3 }
+    /// "3 seconds" or "1.5 seconds", for hints.
     var pickHoldText: String {
-        let n = Int(pickHold.rounded())
-        return "\(n) second\(n == 1 ? "" : "s")"
+        let text = GameSettings.secondsText(pickHold)
+        return "\(text) second\(text == "1" ? "" : "s")"
     }
     @Published private(set) var menuHoverProgress: Double = 0
     @Published private(set) var menuOwner: Int?
@@ -1365,7 +1360,6 @@ final class GameEngine: ObservableObject {
         mode = lastKind.make()
         items = []
         banner = mode.kind.title
-        introReady = []
         enter(.modeIntro)
         if settings.announcer { SoundFX.shared.say("\(mode.kind.title)! Get ready!") }
     }
@@ -1494,8 +1488,7 @@ final class GameEngine: ObservableObject {
             items = []
             snapshot = nil
             banner = mode.kind.title
-            introReady = []
-        enter(.modeIntro)
+            enter(.modeIntro)
             if settings.announcer { SoundFX.shared.say("Next up, \(mode.kind.title)!") }
         } else {
             startRound()

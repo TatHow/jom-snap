@@ -85,6 +85,44 @@ final class PhoneHostingController: FullScreenHostingController<PhoneRootView> {
         }
     }
 
+    /// The game shares the phone's screen with another app (multitasking, e.g. split view on the iPhone Duo's
+    /// inner screen).
+    private var sharingScreen = false
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        updateTVOffer()
+    }
+
+    /// While the game shares the screen with another app, the TV mirrors the phone's whole screen (both halves)
+    /// and the game plays in its own half, the way NX2Apple's games do it (Kelvin, 2026-12-11). Before, the TV
+    /// kept showing only the game and the game's half of the phone stayed black. Full screen again, the TV gets
+    /// its own game screen back. Turning off the registration (not dropping it) keeps the TV offer ready.
+    private func updateTVOffer() {
+        guard let window = view.window, let scene = window.windowScene else { return }
+        let screen = scene.screen.bounds.size, win = window.bounds.size
+        // Long side against long side and short against short, so a rotation in progress doesn't count.
+        let shared = max(win.width, win.height) < max(screen.width, screen.height) - 2
+            || min(win.width, win.height) < min(screen.width, screen.height) - 2
+        guard shared != sharingScreen else { return }
+        sharingScreen = shared
+        Diagnostics.log(shared ? "Sharing the screen with another app (\(Diagnostics.text(win))): the TV mirrors the phone"
+                               : "Full screen again: the TV gets its own screen")
+        setTVOffered(!shared)
+    }
+
+    private func setTVOffered(_ on: Bool) {
+        guard #available(iOS 27.0, *), let registration = tvRegistration else { return }
+        #if SDK_BEFORE_IOS27
+        // The same switch by name (see registerByName): the registration's `enabled` property.
+        if let object = registration as? NSObject, object.responds(to: NSSelectorFromString("setEnabled:")) {
+            object.setValue(on, forKey: "enabled")
+        }
+        #else
+        (registration as? UISceneAccessoryRegistration)?.isEnabled = on
+        #endif
+    }
+
     /// Turning the phone and folding or opening the iPhone Duo both arrive here as a new screen size.
     override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
         super.viewWillTransition(to: size, with: coordinator)

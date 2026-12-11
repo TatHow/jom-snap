@@ -23,10 +23,14 @@ struct ModeShape: View {
 
     @ViewBuilder private var content: some View {
         switch item {
-        case let .wall(holes, approach, solid, look):
-            WallView(holes: holes, approach: approach, solid: solid, look: look)
-        case let .laser(seg, solid, hue):
-            LaserView(seg: seg, solid: solid, hue: hue, time: t)
+        case let .wall(holes, owners, approach, solid, look):
+            WallView(holes: holes, owners: owners, approach: approach, solid: solid, look: look)
+        case let .avoid(center, side):
+            AvoidMark(time: t)
+                .frame(width: side * size.height, height: side * size.height)
+                .position(pt(center))
+        case let .laser(seg, armed, fire, hue):
+            LaserView(seg: seg, armed: armed, fire: fire, hue: hue, time: t)
         case let .blob(center, radius, team, popped, ghost):
             PaintBlob(team: team, popped: popped, ghost: ghost, seed: Int(center.x * 97 + center.y * 31), time: t)
                 .frame(width: radius * size.height * (popped ? 3.2 : 2), height: radius * size.height * (popped ? 3.2 : 2))
@@ -109,27 +113,36 @@ enum WallLook: Int {
 
 struct WallView: View {
     let holes: [[Seg]]
+    /// Each hole's player slot (-1 = nobody): the hole is outlined in that player's color.
+    let owners: [Int]
     let approach: Double
     let solid: Bool
     let look: Int
+
+    private func color(_ hole: Int) -> Color {
+        hole < owners.count && owners[hole] >= 0 ? PlayerPalette.color(owners[hole]) : .white
+    }
 
     var body: some View {
         let wall = WallLook(rawValue: look) ?? .brick
         Canvas { ctx, sz in
             func p(_ q: CGPoint) -> CGPoint { CGPoint(x: q.x * sz.width, y: q.y * sz.height) }
-            func holePath() -> [(Path, CGFloat)] {
-                holes.flatMap { $0 }.map { s in
-                    var path = Path()
-                    path.move(to: p(s.a))
-                    path.addLine(to: p(s.b == s.a ? CGPoint(x: s.a.x + 0.0001, y: s.a.y) : s.b))
-                    return (path, s.r * 2 * sz.height)
+            /// Every capsule of every hole, with its width and its hole's number.
+            func holePath() -> [(Path, CGFloat, Int)] {
+                holes.enumerated().flatMap { k, segs in
+                    segs.map { s in
+                        var path = Path()
+                        path.move(to: p(s.a))
+                        path.addLine(to: p(s.b == s.a ? CGPoint(x: s.a.x + 0.0001, y: s.a.y) : s.b))
+                        return (path, s.r * 2 * sz.height, k)
+                    }
                 }
             }
-            // Where to stand: a ghost of each cut-out at its real position.
+            // Where to stand: a ghost of each cut-out at its real position, in its player's color.
             ctx.drawLayer { layer in
-                layer.opacity = solid ? 0.25 : 0.5
-                for (path, w) in holePath() {
-                    layer.stroke(path, with: .color(.white), style: StrokeStyle(lineWidth: w, lineCap: .round, lineJoin: .round))
+                layer.opacity = solid ? 0.3 : 0.6
+                for (path, w, k) in holePath() {
+                    layer.stroke(path, with: .color(color(k)), style: StrokeStyle(lineWidth: w, lineCap: .round, lineJoin: .round))
                 }
             }
             guard solid else { return }
@@ -171,9 +184,14 @@ struct WallView: View {
                     row += 1
                 }
                 layer.stroke(mortar, with: .color(Color.white.opacity(0.35)), lineWidth: max(1, bh * 0.07))
+                // A rim in its player's color around each hole: the cut below leaves only the rim.
+                let rim = max(6, sz.height * 0.018)
+                for (path, w, k) in holePath() {
+                    layer.stroke(path, with: .color(color(k)), style: StrokeStyle(lineWidth: w + 2 * rim, lineCap: .round, lineJoin: .round))
+                }
                 // Cut the holes out.
                 layer.blendMode = .destinationOut
-                for (path, w) in holePath() {
+                for (path, w, _) in holePath() {
                     layer.stroke(path, with: .color(.black), style: StrokeStyle(lineWidth: w, lineCap: .round, lineJoin: .round))
                 }
                 layer.blendMode = .normal
@@ -186,11 +204,16 @@ struct WallView: View {
 
 // MARK: - Laser Grid
 
+/// A laser (Laser Grid). Until the snap only its two emitters, at the edges of the screen, and a dotted line
+/// between them show; the beam fires on SNAP! (Kelvin, 2026-12-11: "only the two ends of the laser shooter and
+/// dotted lines when it is Joooom"). A blinking laser's line fades while it's off: off at the snap, it can't zap.
 struct LaserView: View {
     let seg: Seg
-    let solid: Bool
+    let armed: Bool
+    let fire: Bool
     let hue: Int
     let time: Double
+    @Environment(\.visibleWorld) private var visible
 
     /// Each world's laser color: neon pink, vault gold, jungle green, ice blue, lava orange.
     static let colors: [Color] = [Color(red: 1, green: 0.15, blue: 0.35), Color(red: 1, green: 0.78, blue: 0.1),
@@ -199,21 +222,66 @@ struct LaserView: View {
 
     var body: some View {
         Canvas { ctx, sz in
-            var path = Path()
-            path.move(to: CGPoint(x: seg.a.x * sz.width, y: seg.a.y * sz.height))
-            path.addLine(to: CGPoint(x: seg.b.x * sz.width, y: seg.b.y * sz.height))
-            let w = max(2, seg.r * 2 * sz.height)
+            let w = max(3, seg.r * 2 * sz.height)
             let c = Self.colors[max(0, hue) % Self.colors.count]
-            if solid {
+            // The emitters sit just inside the visible edges, so a cropped screen still shows both.
+            let pod = max(34, w * 4.5)
+            let box = CGRect(x: visible.minX * sz.width, y: visible.minY * sz.height,
+                             width: visible.width * sz.width, height: visible.height * sz.height).insetBy(dx: pod * 0.45, dy: pod * 0.45)
+            let a = CGPoint(x: seg.a.x * sz.width, y: seg.a.y * sz.height), b = CGPoint(x: seg.b.x * sz.width, y: seg.b.y * sz.height)
+            guard let (p, q) = Self.clip(a, b, to: box) else { return }
+            var line = Path()
+            line.move(to: p)
+            line.addLine(to: q)
+            if fire {
                 let flicker = 0.85 + 0.15 * sin(time * 40)
-                ctx.stroke(path, with: .color(c.opacity(0.35 * flicker)), style: StrokeStyle(lineWidth: w * 4, lineCap: .round))
-                ctx.stroke(path, with: .color(c), style: StrokeStyle(lineWidth: w, lineCap: .round))
-                ctx.stroke(path, with: .color(.white), style: StrokeStyle(lineWidth: w * 0.35, lineCap: .round))
+                ctx.stroke(line, with: .color(c.opacity(0.35 * flicker)), style: StrokeStyle(lineWidth: w * 4, lineCap: .round))
+                ctx.stroke(line, with: .color(c), style: StrokeStyle(lineWidth: w, lineCap: .round))
+                ctx.stroke(line, with: .color(.white), style: StrokeStyle(lineWidth: w * 0.35, lineCap: .round))
             } else {
-                ctx.stroke(path, with: .color(c.opacity(0.8)), style: StrokeStyle(lineWidth: w * 0.6, lineCap: .round, dash: [w * 2, w * 2], dashPhase: CGFloat(time * 60)))
+                ctx.stroke(line, with: .color(c.opacity(armed ? 0.95 : 0.35)),
+                           style: StrokeStyle(lineWidth: max(3, w * 0.5), lineCap: .round, dash: [w * 1.3, w * 1.5], dashPhase: CGFloat(time * 50)))
             }
+            let d = CGPoint(x: q.x - p.x, y: q.y - p.y)
+            let angle = atan2(d.y, d.x)
+            emitter(&ctx, at: p, angle: angle, pod: pod, color: c)
+            emitter(&ctx, at: q, angle: angle + .pi, pod: pod, color: c)
         }
         .allowsHitTesting(false)
+    }
+
+    /// A laser emitter: a dark pod pointing along the line, with a glowing lens (brightest while firing).
+    private func emitter(_ ctx: inout GraphicsContext, at pt: CGPoint, angle: CGFloat, pod: CGFloat, color: Color) {
+        var g = ctx
+        g.translateBy(x: pt.x, y: pt.y)
+        g.rotate(by: .radians(Double(angle)))
+        let body = CGRect(x: -pod * 0.75, y: -pod * 0.3, width: pod, height: pod * 0.6)
+        g.fill(Path(roundedRect: body, cornerRadius: pod * 0.18),
+               with: .linearGradient(Gradient(colors: [Color(red: 0.36, green: 0.39, blue: 0.5), Color(red: 0.12, green: 0.13, blue: 0.2)]),
+                                     startPoint: CGPoint(x: 0, y: -pod * 0.3), endPoint: CGPoint(x: 0, y: pod * 0.3)))
+        g.stroke(Path(roundedRect: body, cornerRadius: pod * 0.18), with: .color(.white), lineWidth: max(1.5, pod * 0.05))
+        let pulse = fire ? 1 : (armed ? 0.75 + 0.25 * sin(time * 8) : 0.45)
+        let glow = pod * (fire ? 0.9 : 0.5)
+        g.fill(Path(ellipseIn: CGRect(x: pod * 0.25 - glow / 2, y: -glow / 2, width: glow, height: glow)), with: .color(color.opacity(0.45 * pulse)))
+        let lens = pod * 0.3
+        g.fill(Path(ellipseIn: CGRect(x: pod * 0.25 - lens / 2, y: -lens / 2, width: lens, height: lens)), with: .color(color.opacity(pulse)))
+        g.fill(Path(ellipseIn: CGRect(x: pod * 0.25 - lens * 0.2, y: -lens * 0.3, width: lens * 0.3, height: lens * 0.3)), with: .color(.white.opacity(0.8)))
+    }
+
+    /// The part of the line through a and b (extended) inside `r`, or nil when it misses (Liang-Barsky).
+    static func clip(_ a: CGPoint, _ b: CGPoint, to r: CGRect) -> (CGPoint, CGPoint)? {
+        let dx = b.x - a.x, dy = b.y - a.y
+        var t0 = -CGFloat.infinity, t1 = CGFloat.infinity
+        for (pv, qv) in [(-dx, a.x - r.minX), (dx, r.maxX - a.x), (-dy, a.y - r.minY), (dy, r.maxY - a.y)] {
+            if pv == 0 {
+                if qv < 0 { return nil }
+            } else {
+                let t = qv / pv
+                if pv < 0 { t0 = max(t0, t) } else { t1 = min(t1, t) }
+            }
+        }
+        guard t0 < t1, t0.isFinite, t1.isFinite else { return nil }
+        return (CGPoint(x: a.x + t0 * dx, y: a.y + t0 * dy), CGPoint(x: a.x + t1 * dx, y: a.y + t1 * dy))
     }
 }
 

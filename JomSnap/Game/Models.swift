@@ -229,8 +229,17 @@ struct GameSettings: Codable, Equatable {
     var upperBodyOnly = false
     var tvDelay: Double = 0.4
     var roundsPerMatch = 6
-    /// Seconds the main player holds their hand on a choice to pick it (staging and results screens).
+    /// Seconds the main player holds their hand on a choice to pick it (staging and results screens). Typed in
+    /// on the phone, to a tenth of a second.
     var pointerHold: Double = 3
+    /// Shorter than a second, a hand passing over a tile would pick it.
+    static let holdRange: ClosedRange<Double> = 1...10
+
+    /// "3", "1.5": seconds without a trailing ".0".
+    static func secondsText(_ v: Double) -> String {
+        let tenths = (v * 10).rounded()
+        return tenths.truncatingRemainder(dividingBy: 10) == 0 ? String(Int(tenths / 10)) : String(format: "%.1f", tenths / 10)
+    }
 
     private static let key = "JomSnap.settings.v6"
 
@@ -309,14 +318,19 @@ enum DrawItem {
     case box(CGRect, solid: Bool, alpha: Double, look: BoxLook)
     case goodie(center: CGPoint, radius: CGFloat, solid: Bool, collected: Bool)
     case facePrompt(Int, live: Bool)
-    /// Statue Tag: the watcher (0...4, one per world), how far it has turned to face the players (0 = its back,
-    /// 1 = facing them), and from stage 7 the pose to freeze in.
-    case watcher(look: Int, facing: Double, card: [Joint: CGPoint], label: String)
-    /// Hole in the Wall: a wall with body-shaped holes. `approach` 0...1 grows the wall toward the players;
-    /// `look` is the world (brick, wood, ice, stone, metal).
-    case wall(holes: [[Seg]], approach: Double, solid: Bool, look: Int)
-    /// Laser Grid: one beam; `hue` is the world's laser color. Not solid = a warning (or a blinking beam that's off).
-    case laser(Seg, solid: Bool, hue: Int)
+    /// Statue Tag: one watcher (0...4, one per world), how far it has turned to face the players (0 = its back,
+    /// 1 = facing them), which of the `count` watchers it is (they stand in a row along the top), and from stage 7
+    /// the pose to freeze in (shown once, under the watchers).
+    case watcher(look: Int, facing: Double, slot: Int, count: Int, card: [Joint: CGPoint], label: String)
+    /// Hole in the Wall: a wall with body-shaped holes, one per player. `owners` holds each hole's player slot
+    /// (-1 = nobody), so the hole is outlined in that player's color. `approach` 0...1 grows the wall toward the
+    /// players; `look` is the world (brick, wood, ice, stone, metal).
+    case wall(holes: [[Seg]], owners: [Int], approach: Double, solid: Bool, look: Int)
+    /// "Don't touch!": a red glow, a ring and a crossed-out hand around something to stay away from (drawn under it).
+    case avoid(center: CGPoint, size: CGFloat)
+    /// Laser Grid: one laser; `hue` is the world's laser color. Until the snap only its two emitters and a dotted
+    /// line show (faint while a blinking laser is off, `armed` false); `fire` = the beam shoots (the snapshot).
+    case laser(Seg, armed: Bool, fire: Bool, hue: Int)
     /// Paint Splat: a falling paint ball for team 0 or 1, or -1 for black ink.
     case blob(center: CGPoint, radius: CGFloat, team: Int, popped: Bool, ghost: Bool)
     /// Paint Splat: the color a player pops, over their head.
@@ -363,6 +377,38 @@ struct RoundResult {
     var clean = false
     var streakEligible = false
     var lostLife = false
+    /// The round line by line for the points screen. They add up to `total` once the engine has added the
+    /// 0-to-10 limit and the streak bonus (GameEngine.finishJudging).
+    var lines: [ScoreLine] = []
+}
+
+/// One line on the points screen: what a player touched or did in a round, and the points it added or took off
+/// (Kelvin, 2026-12-11: "include what was touched and the points added or deducted").
+struct ScoreLine: Hashable {
+    var text: String
+    var points: Int
+    /// A picture of what was touched or caught (a rendered Kenney model in the asset catalog), if there is one.
+    var art: String?
+    /// Otherwise an SF Symbol.
+    var symbol: String?
+
+    init(_ text: String, _ points: Int, art: String? = nil, symbol: String? = nil) {
+        self.text = text
+        self.points = points
+        self.art = art
+        self.symbol = symbol
+    }
+
+    static func notSeen() -> ScoreLine { ScoreLine("Not seen at the snap", 0, symbol: "eye.slash.fill") }
+}
+
+extension RoundResult {
+    /// A player the camera couldn't see at the snapshot.
+    static var notSeen: RoundResult {
+        var r = RoundResult(note: "Not seen")
+        r.lines = [.notSeen()]
+        return r
+    }
 }
 
 struct Snapshot: Identifiable {

@@ -624,31 +624,33 @@ final class BoxDodgeMode: GameMode {
         var out: [Int: RoundResult] = [:]
         for p in players {
             guard let pose = poses[p.id] else {
-                out[p.id] = RoundResult(note: "Not seen")
+                out[p.id] = RoundResult.notSeen
                 continue
             }
-            var hit = Set<BodyPart>()
+            // Each body part touched, and the buddy that touched it (for the points screen).
+            var by: [BodyPart: Int] = [:]
             for part in parts {
                 let pts = part.joints.compactMap { pose[$0] }
-                if pts.contains(where: { pt in finals.contains { $0.contains(pt) } }) { hit.insert(part) }
+                if let k = finals.indices.first(where: { b in pts.contains { finals[b].contains($0) } }) { by[part] = k }
             }
             // Outline check: a box holding 15%+ of the player's outline catches the nearest body part.
             let outline = outlines[p.id] ?? []
             if outline.count > 20 {
-                for box in finals {
+                for (k, box) in finals.enumerated() {
                     let inside = outline.filter { box.contains($0) }.count
                     if Double(inside) / Double(outline.count) >= 0.15 {
-                        let candidates = parts.filter { !hit.contains($0) }.compactMap { part -> (BodyPart, CGFloat)? in
+                        let candidates = parts.filter { by[$0] == nil }.compactMap { part -> (BodyPart, CGFloat)? in
                             let ds = part.joints.compactMap { pose[$0] }.map { dist($0, box) }
                             guard let d = ds.min() else { return nil }
                             return (part, d)
                         }
                         if let nearest = candidates.min(by: { $0.1 < $1.1 }), nearest.1 < pose.height * 0.12 {
-                            hit.insert(nearest.0)
+                            by[nearest.0] = k
                         }
                     }
                 }
             }
+            let hit = Set(by.keys)
 
             var r = RoundResult()
             r.streakEligible = true
@@ -668,6 +670,11 @@ final class BoxDodgeMode: GameMode {
             }
 
             r.delta = Judge.dodgePoints(hit, outOf: 6) + grabbed * 2
+            r.lines = Judge.dodgeLines(by.mapValues { k in
+                let art = boxes[k].look.sprite
+                return Judge.Toucher(name: ArtName.of(art), verb: "bonked", art: art)
+            }, outOf: 6)
+            if grabbed > 0 { r.lines.append(ScoreLine(Judge.count(grabbed, "Star"), grabbed * 2, art: "ItemStar")) }
             r.clean = hit.isEmpty
             if hit.isEmpty {
                 r.note = grabbed == Self.starsPerRound ? "Clean, with both stars!" : (grabbed > 0 ? "Star grabbed! Clean!" : "Clean!")
@@ -997,7 +1004,9 @@ final class FunnyFacesMode: GameMode {
         for p in players {
             var r = RoundResult()
             guard let f = faces[p.id] else {
-                r.note = poses[p.id] == nil ? "Not seen" : "Face hidden!"
+                if poses[p.id] == nil { out[p.id] = .notSeen; continue }
+                r.note = "Face hidden!"
+                r.lines = [ScoreLine("Face hidden at the snap", 0, symbol: "eye.slash.fill")]
                 out[p.id] = r
                 continue
             }
@@ -1007,11 +1016,13 @@ final class FunnyFacesMode: GameMode {
                 r.clean = true
                 r.goodPoints = [f.center]
                 r.note = ["Nailed it!", "So silly!", "Perfect copy!"].randomElement()!
+                r.lines = [ScoreLine("Made the face: \(goal.title.replacingOccurrences(of: "!", with: ""))", 10, symbol: "face.smiling.inverse")]
             } else {
                 // Close counts a little: up to 5.
                 let close = goal.closeness(f)
                 r.delta = min(5, Int((close * 6).rounded(.down)))
                 r.note = r.delta >= 3 ? "Almost!" : "Nice try!"
+                r.lines = [ScoreLine(r.delta > 0 ? "Nearly the face" : "Not the face", r.delta, symbol: "face.dashed")]
             }
             out[p.id] = r
         }

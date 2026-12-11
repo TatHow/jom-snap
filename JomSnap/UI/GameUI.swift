@@ -1,10 +1,14 @@
 import SwiftUI
 
-// Party-game presentation: the Snappy mascot, big GO!/SNAP! splashes, the paged game board menu,
-// and the how-to-play screen where everyone raises their hands when ready.
+// Party-game presentation: the Snappy mascot, "Joooom... SNAP!", the paged game board menu, and the
+// picture-based how-to-play screen before each game.
 
 private struct PortraitLayoutKey: EnvironmentKey {
     static let defaultValue = false
+}
+
+private struct VisibleWorldKey: EnvironmentKey {
+    static let defaultValue = CGRect(x: 0, y: 0, width: 1, height: 1)
 }
 
 private struct TopCutoutKey: EnvironmentKey {
@@ -22,6 +26,13 @@ extension EnvironmentValues {
     var topCutout: CGFloat {
         get { self[TopCutoutKey.self] }
         set { self[TopCutoutKey.self] = newValue }
+    }
+
+    /// The part of the camera world that is on screen (normalized). The world fills the screen, so a screen of
+    /// another shape than the camera crops its edges (e.g. the iPhone Duo's inner screen).
+    var visibleWorld: CGRect {
+        get { self[VisibleWorldKey.self] }
+        set { self[VisibleWorldKey.self] = newValue }
     }
 }
 
@@ -248,13 +259,9 @@ struct StagingOverlay: View {
         .animation(Theme.bounce, value: engine.menuPage)
     }
 
+    /// No page count: "Pick a game · 1/2" read as "pick 2 games" (Kelvin, 2026-12-11). The arrow shows there is more.
     private var headerText: String {
-        if engine.showingStages {
-            let pages = MenuPages.pageCount(engine.menuTotal, portrait: portrait)
-            return "\(engine.stagesFor.title): pick a stage" + (pages > 1 ? " · \(engine.menuPage + 1)/\(pages)" : "")
-        }
-        let pages = MenuPages.pageCount(engine.menuTotal, portrait: portrait)
-        return "Pick a game · \(engine.menuPage + 1)/\(pages)"
+        engine.showingStages ? "\(engine.stagesFor.title): pick a stage" : "Pick a game"
     }
 
     private func arrow(_ d: Int) -> some View {
@@ -298,7 +305,7 @@ struct StagingOverlay: View {
     }
 
     private var hintCard: some View {
-        HintCard(text: hoverHint ?? engine.hint, crown: engine.mainPlayer != nil, scale: scale)
+        HintCard(text: hoverHint ?? engine.hint, scale: scale)
     }
 
     /// The tiles are small, so the hovered game's how-to (or the stage's twist) shows in the hint card instead.
@@ -372,12 +379,12 @@ struct IdentifyOverlay: View {
 
             goTile
 
-            TeamSeats(team: team, mainID: engine.mainPlayer?.id, scale: scale, onAdd: onPlayers,
+            TeamSeats(team: team, scale: scale, onAdd: onPlayers,
                       addTitle: store.profiles.isEmpty ? "Add players" : "New player")
                 .frame(width: size.width)
                 .position(x: size.width / 2, y: size.height - 150 * scale)
 
-            HintCard(text: engine.hint, crown: engine.mainPlayer != nil, scale: scale)
+            HintCard(text: engine.hint, scale: scale)
                 .frame(width: size.width)
                 .position(x: size.width / 2, y: size.height - 46 * scale)
 
@@ -414,7 +421,6 @@ struct IdentifyOverlay: View {
 /// open seats. Four seats: only 4 can play. On the phone (tabletop mode) a "New player" card follows them.
 struct TeamSeats: View {
     let team: [Player]
-    let mainID: Int?
     let scale: CGFloat
     /// Phone only (the TV can't be touched): opens the players page, where new players are added.
     var onAdd: (() -> Void)?
@@ -424,7 +430,7 @@ struct TeamSeats: View {
         HStack(spacing: 14 * scale) {
             ForEach(0..<4, id: \.self) { i in
                 if i < team.count {
-                    seat(team[i])
+                    seat(team[i], number: i + 1)
                 } else {
                     openSeat
                 }
@@ -452,19 +458,13 @@ struct TeamSeats: View {
         .partyCard(Theme.sun, radius: 24 * scale, scale: scale * 0.6)
     }
 
-    private func seat(_ p: Player) -> some View {
+    /// Seats are numbered P1 to P4 in locking order. No crown for the main player: it looked like the winner
+    /// (Kelvin, 2026-12-11), and P1 says enough.
+    private func seat(_ p: Player, number: Int) -> some View {
         VStack(spacing: 4 * scale) {
             AvatarView(player: p, size: 64 * scale)
                 .overlay(alignment: .bottomTrailing) { FoundTick(size: 26 * scale).offset(x: 6 * scale, y: 2 * scale) }
-                .overlay(alignment: .top) {
-                    if p.id == mainID {
-                        Image(systemName: "crown.fill")
-                            .font(.system(size: 22 * scale, weight: .black))
-                            .foregroundStyle(Theme.sun)
-                            .shadow(color: Theme.navy.opacity(0.6), radius: 0, x: 0, y: 2 * scale)
-                            .offset(y: -24 * scale)
-                    }
-                }
+                .overlay(alignment: .topLeading) { PlayerNumberBadge(number: number, color: p.color, scale: scale).offset(x: -10 * scale, y: -6 * scale) }
             Text(p.name)
                 .font(Theme.font(18 * scale, .black))
                 .foregroundStyle(Theme.navy)
@@ -628,14 +628,10 @@ struct PickerTileView: View {
 /// The yellow hint card along the bottom of the staging and results screens.
 struct HintCard: View {
     let text: String
-    let crown: Bool
     let scale: CGFloat
 
     var body: some View {
         HStack(spacing: 8 * scale) {
-            if crown {
-                Image(systemName: "crown.fill").foregroundStyle(Theme.sun)
-            }
             Text(text)
                 .foregroundStyle(Theme.navy)
                 .lineLimit(2)
@@ -756,16 +752,9 @@ struct TitleOverlay: View {
         .onTapGesture { onPlayers?() }
     }
 
+    /// P1, P2... in priority order. P1 used to wear a crown, which read as "the winner" (Kelvin, 2026-12-11).
     private func badge(_ i: Int, color: Color) -> some View {
-        Group {
-            if i == 0 {
-                Image(systemName: "crown.fill").font(.system(size: 13 * k, weight: .black)).foregroundStyle(Theme.sun)
-            } else {
-                Text("P\(i + 1)").font(Theme.font(14 * k, .black)).foregroundStyle(.white)
-            }
-        }
-        .padding(.horizontal, 7 * k).padding(.vertical, 2 * k)
-        .background(Capsule().fill(i == 0 ? Theme.navy : color).overlay(Capsule().stroke(Color.white, lineWidth: 3 * k)))
+        PlayerNumberBadge(number: i + 1, color: color, scale: k)
     }
 
     private func nameTag(_ s: String) -> some View {
@@ -1040,11 +1029,24 @@ struct GalleryButton: View {
     }
 }
 
-/// A saved player's round picture, with an optional crown for #1 priority.
+/// "P1", "P2"...: a player's place in the priority order, in their color. P1 runs the game with their hand.
+struct PlayerNumberBadge: View {
+    let number: Int
+    let color: Color
+    let scale: CGFloat
+
+    var body: some View {
+        Text("P\(number)")
+            .font(Theme.font(14 * scale, .black)).foregroundStyle(.white)
+            .padding(.horizontal, 7 * scale).padding(.vertical, 2 * scale)
+            .background(Capsule().fill(color).overlay(Capsule().stroke(Color.white, lineWidth: 3 * scale)))
+    }
+}
+
+/// A saved player's round picture.
 struct ProfileBubble: View {
     let profile: Profile
     let size: CGFloat
-    var crown = false
     var opacity: Double = 1
 
     var body: some View {
@@ -1061,13 +1063,6 @@ struct ProfileBubble: View {
         .frame(width: size, height: size)
         .clipShape(Circle())
         .overlay(Circle().stroke(profile.color, lineWidth: max(3, size * 0.07)))
-        .overlay(alignment: .top) {
-            if crown {
-                Image(systemName: "crown.fill").font(.system(size: size * 0.36, weight: .black))
-                    .foregroundStyle(Theme.sun).shadow(color: Theme.navy.opacity(0.6), radius: 0, x: 0, y: 2)
-                    .offset(y: -size * 0.36)
-            }
-        }
     }
 }
 

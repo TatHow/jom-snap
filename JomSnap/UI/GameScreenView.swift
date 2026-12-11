@@ -56,6 +56,14 @@ struct GameCanvas: View {
         let h = max(size.height, size.width / a)
         return CGSize(width: h * a, height: h)
     }
+
+    /// The part of the world on screen, normalized (the world is centered on the screen).
+    private var visibleWorld: CGRect {
+        let w = world
+        guard w.width > 0, w.height > 0 else { return CGRect(x: 0, y: 0, width: 1, height: 1) }
+        let vw = min(1, size.width / w.width), vh = min(1, size.height / w.height)
+        return CGRect(x: (1 - vw) / 2, y: (1 - vh) / 2, width: vw, height: vh)
+    }
     private var frozen: Bool { engine.phase == .snapshot || engine.phase == .reveal }
 
     var body: some View {
@@ -68,6 +76,7 @@ struct GameCanvas: View {
                 if engine.phase == .reveal, let snap = engine.snapshot { revealLabels(snap) }
             }
             .frame(width: world.width, height: world.height)
+            .environment(\.visibleWorld, visibleWorld)
             .position(x: size.width / 2, y: size.height / 2)
             .frame(width: size.width, height: size.height)
             .clipped()
@@ -442,7 +451,7 @@ struct PlayerTagsLayer: View {
         if engine.phase == .identify {
             switch engine.seat(p) {
             case .found:
-                PlayerTag(player: p, isMain: engine.mainPlayer?.id == p.id, found: true, scale: scale).opacity(0.85)
+                PlayerTag(player: p, found: true, scale: scale).opacity(0.85)
             case .extra:
                 PlayerTag(player: p, scale: scale).opacity(0.45)
             case .checking:
@@ -451,7 +460,7 @@ struct PlayerTagsLayer: View {
                 UnknownTag(text: "Not a player yet", scale: scale).opacity(0.8)
             }
         } else {
-            PlayerTag(player: p, isMain: engine.mainPlayer?.id == p.id, scale: scale)
+            PlayerTag(player: p, scale: scale)
                 .opacity(engine.phase == .setup || engine.phase == .results ? 0.7 : 1)
         }
     }
@@ -463,22 +472,15 @@ struct PlayerTagsLayer: View {
     }
 }
 
+/// No crown on the main player: kids took it for the winner (Kelvin, 2026-12-11).
 struct PlayerTag: View {
     let player: Player
-    /// The main player (runs the game with gestures) wears a crown, so everyone knows who's in charge.
-    var isMain = false
     /// On "Who's playing?": a green tick on the picture once the player is found.
     var found = false
     let scale: CGFloat
 
     var body: some View {
         VStack(spacing: 2 * scale) {
-            if isMain {
-                Image(systemName: "crown.fill")
-                    .font(.system(size: 24 * scale, weight: .black))
-                    .foregroundStyle(Theme.sun)
-                    .shadow(color: Theme.navy.opacity(0.6), radius: 0, x: 0, y: 2 * scale)
-            }
             AvatarView(player: player, size: 58 * scale)
                 .overlay(alignment: .bottomTrailing) {
                     if found { FoundTick(size: 24 * scale).offset(x: 6 * scale, y: 2 * scale) }
