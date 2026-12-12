@@ -21,6 +21,10 @@ enum Diagnostics {
     static let olderLogURL = folder.appendingPathComponent("JomSnap-log-older.txt")
     /// Left by the crash handler; the next launch turns it into `lastCrash` and removes it.
     fileprivate static let crashMarkURL = folder.appendingPathComponent("crashed")
+    /// There while the game is on screen and active, gone once it isn't or is closing. Still there at the next
+    /// launch (with no crash mark) means iOS ended the game while it was being played, without a crash the
+    /// handlers could catch: too much memory, or a freeze its watchdog stopped.
+    private static let onScreenMarkURL = folder.appendingPathComponent("on-screen")
     private static let lastCrashKey = "JomSnap.lastCrash"
 
     private static let lock = NSLock()
@@ -48,7 +52,8 @@ enum Diagnostics {
     /// Everything worth sending: the log, the older log and any reports iOS handed over.
     static var files: [URL] {
         let all = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-        return all.filter { $0.lastPathComponent != crashMarkURL.lastPathComponent }
+        let marks = [crashMarkURL.lastPathComponent, onScreenMarkURL.lastPathComponent]
+        return all.filter { !marks.contains($0.lastPathComponent) }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
     }
 
@@ -65,6 +70,12 @@ enum Diagnostics {
             lastCrash = (try? fm.attributesOfItem(atPath: crashMarkURL.path))?[.modificationDate] as? Date ?? Date()
             try? fm.removeItem(at: crashMarkURL)
         }
+        let endedSuddenly = !crashedLastTime && fm.fileExists(atPath: onScreenMarkURL.path)
+        if endedSuddenly {
+            // About when it ended: the log's last line.
+            lastCrash = (try? fm.attributesOfItem(atPath: logURL.path))?[.modificationDate] as? Date ?? Date()
+        }
+        try? fm.removeItem(at: onScreenMarkURL)
         // Keep it small: past 1 MB the log becomes the older log, and only one older log is kept.
         if let size = (try? fm.attributesOfItem(atPath: logURL.path))?[.size] as? Int, size > 1_000_000 {
             try? fm.removeItem(at: olderLogURL)
@@ -89,6 +100,10 @@ enum Diagnostics {
         Diagnostics.log("Binary \(binaryUUID) at 0x\(String(UInt(bitPattern: #dsohandle), radix: 16)). To find code in a "
             + "crash: address - this + 0x100000000, then look it up in this build's symbols.")
         if crashedLastTime { Diagnostics.log("The last run crashed (see the CRASH lines above).") }
+        if endedSuddenly {
+            Diagnostics.log("The last run ended suddenly while the game was on screen, with no crash to catch: iOS "
+                + "ends a game like that for using too much memory (see the MB numbers above) or for freezing.")
+        }
         Diagnostics.log("Heat \(ProcessInfo.processInfo.thermalState.name), Low Power Mode \(ProcessInfo.processInfo.isLowPowerModeEnabled ? "on" : "off")")
         watch()
         MXMetricManager.shared.add(metrics)
@@ -140,7 +155,23 @@ enum Diagnostics {
             })
         }
         on(UIApplication.didReceiveMemoryWarningNotification) { _ in "Memory warning from iOS" }
-        on(UIApplication.willTerminateNotification) { _ in "iOS is closing the app" }
+        on(UIApplication.willTerminateNotification) { _ in
+            Diagnostics.onScreen(false)
+            return "iOS is closing the app"
+        }
+        // The on-screen mark follows the phone's screen (not the TV's): set while it's active, cleared as soon as
+        // it isn't (the app switcher, Control Center), so closing the game from the app switcher never counts.
+        func phone(_ note: Notification) -> Bool {
+            (note.object as? UIWindowScene)?.session.role == .windowApplication
+        }
+        on(UIScene.didActivateNotification) { note in
+            if phone(note) { Diagnostics.onScreen(true) }
+            return nil
+        }
+        on(UIScene.willDeactivateNotification) { note in
+            if phone(note) { Diagnostics.onScreen(false) }
+            return nil
+        }
         on(ProcessInfo.thermalStateDidChangeNotification) { _ in "Heat \(ProcessInfo.processInfo.thermalState.name)" }
         UIDevice.current.beginGeneratingDeviceOrientationNotifications()
         on(UIDevice.orientationDidChangeNotification) { _ in "Phone turned: \(UIDevice.current.orientation.name)" }
@@ -172,6 +203,14 @@ enum Diagnostics {
         on(AVCaptureSession.interruptionEndedNotification) { _ in "Camera interruption ended" }
         on(AVCaptureDevice.wasDisconnectedNotification) { "Camera disconnected: \(Diagnostics.describe($0.object))" }
         on(AVCaptureDevice.wasConnectedNotification) { "Camera connected: \(Diagnostics.describe($0.object))" }
+    }
+
+    private static func onScreen(_ on: Bool) {
+        if on {
+            _ = FileManager.default.createFile(atPath: onScreenMarkURL.path, contents: nil)
+        } else {
+            try? FileManager.default.removeItem(at: onScreenMarkURL)
+        }
     }
 
     /// A screen (phone or TV, size, orientation, which display) or a camera, in a few words.
@@ -208,7 +247,7 @@ enum Diagnostics {
     }
 
     /// Matches a crash to the exact build (the same number is in the build's symbols).
-    private static var binaryUUID: String {
+    fileprivate static var binaryUUID: String {
         let header = #dsohandle.load(as: mach_header_64.self)
         var cursor = #dsohandle + MemoryLayout<mach_header_64>.size
         for _ in 0..<header.ncmds {
@@ -232,13 +271,23 @@ enum Diagnostics {
 // MARK: - iOS's own reports
 
 /// iOS hands the app its crash and hang reports (MetricKit), usually on the next launch. Saved next to the log.
+/// Inside LiveContainer iOS hands over LiveContainer's reports instead (its own menu, other apps run in it), and
+/// Kelvin's three reports of 2026-12-11 were all of those. So only a report with this build's code in its call
+/// stacks is kept; the others just get a line in the log.
 private final class MetricsListener: NSObject, MXMetricManagerSubscriber {
     func didReceive(_ payloads: [MXDiagnosticPayload]) {
+        let ours = Data(Diagnostics.binaryUUID.utf8)
         for (i, payload) in payloads.enumerated() {
+            let json = payload.jsonRepresentation()
+            let counts = "\(payload.crashDiagnostics?.count ?? 0) crashes, \(payload.hangDiagnostics?.count ?? 0) hangs"
+            guard json.range(of: ours) != nil else {
+                Diagnostics.log("iOS sent a report (\(counts)) without any of Jom Snap's code in it "
+                                + "(LiveContainer's own, or another app's): not kept")
+                continue
+            }
             let name = "ios-report-\(Diagnostics.fileStamp)-\(i).json"
-            try? payload.jsonRepresentation().write(to: Diagnostics.folder.appendingPathComponent(name))
-            Diagnostics.log("iOS sent a report (\(payload.crashDiagnostics?.count ?? 0) crashes, "
-                            + "\(payload.hangDiagnostics?.count ?? 0) hangs): \(name)")
+            try? json.write(to: Diagnostics.folder.appendingPathComponent(name))
+            Diagnostics.log("iOS sent a report (\(counts)): \(name)")
         }
     }
 }

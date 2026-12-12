@@ -7,6 +7,12 @@ Update this file at the end of every session: what changed, what's unverified, a
 - 1.13.0 is Kelvin's 1.12 playtest batch (below). He said "Build when it's ready" (2026-12-11 18:51 UTC); built and released 2026-12-11 23:46 UTC, IPA link sent. Next: his 1.13 playtest.
 - Not merged to `main` yet: Kelvin merges once he's happy after playing.
 
+## On the branch after 1.13.0 (unreleased): Kelvin's crash logs (2026-12-12)
+Kelvin sent the game's log and three iOS reports. Findings:
+- No crash anywhere in the game's log: four runs (1.10.1 on Dec 10 evening, 32 min in TV mode; 1.12.0 on Dec 11 morning, 43 min; 1.13.0 twice on Dec 11 evening, with four folds and unfolds and several turns on Who's playing?). Every run ended with "iOS is closing the app" after going to the background: closed from the app switcher. The 1.10.0 fold crash hasn't come back since 1.10.1's two guards (SoundFX with a stopped engine, capturePhoto with no camera connection); which one fixed it is unknown. Log times are the phone's local time (New York).
+- The three iOS reports (MetricKit) are all LiveContainer's: bundle `com.kdt.livecontainer.*`, version 3.8.14, and none of the game's binary UUIDs in any stack (1.10.0 E2C5BC15, 1.10.1 17A7434C, 1.12.0 43636268, 1.13.0 C6B70025). A 1 s hang in LiveContainer's own menu, CPU-limit reports from its SwiftUI menu (90 s of CPU in about 93 s), and disk-write reports (LiveContainer unpacking IPAs with libarchive; another app writing 68 GB through Metal).
+- Changes: `MetricsListener` keeps only reports with this build's binary UUID in them; the `on-screen` mark (set while the phone scene is active, cleared when it deactivates or the app closes) makes the next launch log "The last run ended suddenly" for kills no handler can catch (memory, watchdog), and Settings counts it as the last crash; `PhoneHostingController.updateTVOffer` ignores layouts while in the background (iOS lays the app out at the folded screen's size for the app switcher, which looked like Split View and switched the TV offer off and on).
+
 ## 1.13.0 (17): Kelvin's 1.12 playtest (2026-12-11)
 Kelvin played 1.12 with kids and sent 13 points (in the Claude project). What changed:
 - **No raise-hands-to-ready**: the get-ready screen starts by itself after its countdown (P1's T-pose still skips it).

@@ -100,6 +100,9 @@ final class PhoneHostingController: FullScreenHostingController<PhoneRootView> {
     /// its own game screen back. Turning off the registration (not dropping it) keeps the TV offer ready.
     private func updateTVOffer() {
         guard let window = view.window, let scene = window.windowScene else { return }
+        // In the background iOS lays the game out at other sizes to take its app-switcher pictures (the folded
+        // screen's size while the Duo is open), which looked like sharing the screen (Kelvin's 1.13 log).
+        guard scene.activationState != .background else { return }
         let screen = scene.screen.bounds.size, win = window.bounds.size
         // Long side against long side and short against short, so a rotation in progress doesn't count.
         let shared = max(win.width, win.height) < max(screen.width, screen.height) - 2
